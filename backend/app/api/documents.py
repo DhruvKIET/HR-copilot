@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..core.config import settings
+from ..core.config import POLICY_REGION
 
 from ..core.config import settings
 from ..db import get_db
@@ -25,7 +25,7 @@ from ..services.settings_store import get_runtime
 
 router = APIRouter(tags=["documents"])
 
-VALID_REGIONS = {settings.policy_region, "GLOBAL"}
+VALID_REGIONS = {POLICY_REGION, "GLOBAL"}
 VALID_ROLES = {"employee", "manager", "hr_admin"}
 
 
@@ -43,7 +43,7 @@ def _visible_documents(db: Session, user: User) -> list[Document]:
         .where(
             Document.status == "active",
             Document.access_role.in_(roles),
-            Document.region.in_([settings.policy_region, "GLOBAL"]),
+            Document.region.in_([POLICY_REGION, "GLOBAL"]),
         )
         .order_by(Document.created_at.desc())
     )

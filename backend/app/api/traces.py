@@ -119,7 +119,8 @@ def trace_summary(
         avg_sufficiency=round(suff_total / total, 4) if total else 0.0,
         avg_latency_ms=round(latency_total / total, 1) if total else 0.0,
     )
-    return AuditSummaryOut(traces=summary, escalations=escalation_counts(db))
+    escalations = escalation_counts(db) if user.role == "hr_admin" else {}
+    return AuditSummaryOut(traces=summary, escalations=escalations)
 
 
 @router.get("/traces/{trace_id}", response_model=TraceOut)

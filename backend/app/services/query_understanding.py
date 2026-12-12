@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from ..core.config import settings
+from ..core.config import POLICY_REGION
 from ..models import User
 from .text_utils import content_tokens, normalize_text
 
@@ -141,7 +141,6 @@ REGION_HINTS: dict[str, list[str]] = {
         "kolkata",
     ],
     "US": [
-        "us",
         "united states",
         "usa",
         "u.s.",
@@ -332,7 +331,7 @@ def _detect_sensitive(text: str) -> str | None:
     return None
 
 
-def analyze(question: str, user: User, region_override: str | None = None) -> QueryUnderstanding:
+def analyze(question: str, user: User) -> QueryUnderstanding:
     normalized = _normalize_slang(normalize_text(question).lower())
     if not _is_smalltalk(normalized):
         stripped = _strip_greeting(normalized)
@@ -350,7 +349,12 @@ def analyze(question: str, user: User, region_override: str | None = None) -> Qu
     detected_regions = _detect_regions(normalized)
     detected = _detect_region(normalized)
     understanding.detected_region = detected
-    effective_region = settings.policy_region
+    effective_region = POLICY_REGION
+    if user.region != POLICY_REGION:
+        understanding.region_mismatch = True
+        understanding.notes.append(
+            f"This employee profile is scoped to {user.region}, not the configured policy region {POLICY_REGION}."
+        )
     if detected_regions and any(region != effective_region for region in detected_regions):
         understanding.region_mismatch = True
         understanding.notes.append(

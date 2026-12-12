@@ -133,8 +133,6 @@ class TraceListItem(BaseModel):
 # -------------------------------------------------------------------------- chat
 class ChatRequest(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
-    region: Region | None = None
-    tenure_months: int | None = Field(default=None, ge=0, le=720)
 
     @field_validator("question")
     @classmethod

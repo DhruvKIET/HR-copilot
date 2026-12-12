@@ -90,7 +90,7 @@ def test_employee_cannot_change_settings(client):
 
 
 def test_mixed_country_question_escalates(client):
-    body = ask(client, EMPLOYEE, "Compare US leave policy with India leave policy.")
+    body = ask(client, EMPLOYEE, "Compare United States leave policy with India leave policy.")
     assert body["status"] == "needs_hr_review"
     escalations = client.get("/api/escalations", headers=HR).json()
     match = [item for item in escalations if item["trace_id"] == body["trace_id"]]
@@ -104,18 +104,13 @@ def test_regional_precedence_and_isolation(client):
     assert india["citations"][0]["title"] == "India HR Handbook"
 
     us = ask(client, US_EMPLOYEE, "How many annual leave days do I get?")
-    assert us["status"] == "answered_internal"
-    assert "24 working days" in us["answer"]
-    titles = {c["title"] for c in us["citations"]}
-    assert "India HR Handbook" in titles
-    assert "US Leave and Time Off Policy" not in titles
+    assert us["status"] == "needs_hr_review"
+    assert us["citations"] == []
 
     # All sessions are application-wide India scoped.
     singapore = ask(client, SG_EMPLOYEE, "How many paternity leave days do I get?")
-    assert singapore["status"] == "answered_internal"
-    assert "10 working days" in singapore["answer"]
-    sg_titles = {c["title"] for c in singapore["citations"]}
-    assert sg_titles == {"India HR Handbook"}
+    assert singapore["status"] == "needs_hr_review"
+    assert singapore["citations"] == []
 
 
 def test_rbac_hides_manager_only_policy(client):
@@ -167,6 +162,7 @@ def test_trace_access_control_and_summary(client):
     summary = client.get("/api/traces/summary", headers=EMPLOYEE).json()
     assert summary["traces"]["total"] >= 1
     assert summary["traces"]["answered_internal"] >= 1
+    assert summary["escalations"] == {}
 
 
 def test_feedback_is_recorded(client):

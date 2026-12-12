@@ -27,6 +27,4 @@ def chat(
         db,
         user,
         payload.question,
-        region_override=payload.region,
-        tenure_override=payload.tenure_months,
     )
