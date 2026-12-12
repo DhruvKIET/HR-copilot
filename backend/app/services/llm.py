@@ -186,11 +186,65 @@ class OllamaLLM(LLMClient):
             return LLMResult(text="", provider=f"ollama:{self.model}", error=str(exc)[:300])
 
 
+class LLMProviderChain(LLMClient):
+    """Try providers in order, preserving the primary provider's model fallbacks."""
+
+    name = "openrouter+grok"
+    available = True
+
+    def __init__(self, primary: LLMClient, fallback: LLMClient | None = None) -> None:
+        self.primary = primary
+        self.fallback = fallback
+        if fallback is None:
+            self.name = primary.name
+            self.available = primary.available
+
+    def generate(self, system: str, user: str, model_override: str | None = None) -> LLMResult:
+        primary_result = self.primary.generate(system, user, model_override=model_override)
+        if primary_result.text and not primary_result.error:
+            return primary_result
+        if self.fallback is None:
+            return primary_result
+
+        fallback_result = self.fallback.generate(system, user)
+        if fallback_result.text and not fallback_result.error:
+            fallback_result.provider = f"grok:{settings.grok_model}"
+            return fallback_result
+
+        errors = [result.error for result in (primary_result, fallback_result) if result.error]
+        return LLMResult(
+            text="",
+            provider=f"openrouter:grok-fallback",
+            error=" | ".join(errors)[:600],
+        )
+
+
 @lru_cache
 def get_llm() -> LLMClient:
     provider = settings.llm_provider.strip().lower()
-    if provider == "openai" and settings.openai_api_key:
-        return OpenAICompatibleLLM(settings.openai_base_url, settings.openai_api_key, settings.llm_model)
+    if provider == "openai":
+        grok = None
+        primary = None
+        if settings.openai_api_key:
+            primary = OpenAICompatibleLLM(
+                settings.openai_base_url,
+                settings.openai_api_key,
+                settings.llm_model,
+            )
+        if settings.grok_api_key:
+            grok = OpenAICompatibleLLM(
+                settings.grok_base_url,
+                settings.grok_api_key,
+                settings.grok_model,
+            )
+        if primary and grok:
+            return LLMProviderChain(primary, grok)
+        if grok:
+            grok.name = "grok"
+            return grok
+        if primary:
+            return primary
+        return DemoLLM()
     if provider == "ollama":
         return OllamaLLM(settings.ollama_base_url, settings.ollama_model)
     return DemoLLM()

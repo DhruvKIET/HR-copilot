@@ -29,7 +29,13 @@ def _provider_statuses() -> list[ProviderStatus]:
         else "Deterministic extractive answerer (no paid LLM required)"
     )
     if settings.llm_provider == "openai" and not settings.openai_api_key:
-        llm_detail += " — OPENAI_API_KEY missing, using extractive fallback"
+        llm_detail += " — OPENAI_API_KEY missing"
+        if settings.grok_api_key:
+            llm_detail += ", Grok fallback active"
+        else:
+            llm_detail += ", using extractive fallback"
+    if settings.llm_provider == "openai" and not settings.grok_api_key:
+        llm_detail += " — GROK_API_KEY missing, Grok fallback unavailable"
 
     embedding_detail = f"{embedder.name} (dim {embedder.dim})"
     if embedder_warnings():

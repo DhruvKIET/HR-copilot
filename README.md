@@ -291,6 +291,7 @@ Copy `.env.example` to `.env`; all values are optional.
 | `DEMO_DEFAULT_USER_ID` | `u-1001` | Identity when the header is absent |
 | `LLM_PROVIDER` | `demo` | `demo`, `openai`, `ollama` |
 | `LLM_MODEL` / `OPENAI_API_KEY` / `OPENAI_BASE_URL` | — | OpenAI-compatible answer model |
+| `GROK_API_KEY` / `GROK_BASE_URL` / `GROK_MODEL` | — | Grok fallback after OpenRouter fails |
 | `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` | — | Optional attribution headers for OpenRouter |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | localhost | Local Ollama answer model |
 | `EMBEDDING_PROVIDER` | `local` | `local`, `openai`, `sentence-transformers` |

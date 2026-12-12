@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     llm_fallback_models: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str | None = None
+    grok_base_url: str = "https://api.x.ai/v1"
+    grok_api_key: str | None = None
+    grok_model: str = "grok-3-mini"
     openrouter_http_referer: str = ""
     openrouter_app_title: str = ""
     ollama_base_url: str = "http://localhost:11434"
@@ -105,7 +108,7 @@ class Settings(BaseSettings):
         if self.llm_provider == "demo":
             return True
         if self.llm_provider == "openai":
-            return bool(self.openai_api_key)
+            return bool(self.openai_api_key or self.grok_api_key)
         if self.llm_provider == "ollama":
             return True
         return False
