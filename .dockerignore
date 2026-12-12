@@ -1,0 +1,22 @@
+.git
+.gitignore
+.env
+.env.*
+*.log
+server.out.log
+server.err.log
+
+# Python
+backend/.venv
+backend/data
+backend/**/__pycache__
+backend/**/*.pyc
+backend/.pytest_cache
+
+# Node / build artifacts
+frontend/node_modules
+frontend/dist
+frontend/.vite
+
+# Docs
+*.pdf

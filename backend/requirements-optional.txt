@@ -1,0 +1,4 @@
+# Optional providers. The app runs fully without these (demo mode).
+# Real semantic embeddings (large download: pulls PyTorch):
+#   pip install sentence-transformers
+# The OpenAI-compatible LLM/embedding clients only need httpx (already installed).

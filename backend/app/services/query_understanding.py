@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from ..models import User
+from .text_utils import content_tokens, normalize_text
+
+TOPIC_LEXICON: dict[str, list[str]] = {
+    "leave": [
+        "leave",
+        "vacation",
+        "pto",
+        "holiday",
+        "paternity",
+        "maternity",
+        "parental",
+        "sick",
+        "casual",
+        "annual",
+        "absence",
+        "time off",
+        "bereavement",
+        "sabbatical",
+    ],
+    "benefits": [
+        "benefit",
+        "insurance",
+        "health cover",
+        "medical cover",
+        "dental",
+        "gym",
+        "wellness",
+        "espp",
+        "stock",
+        "provident fund",
+        "pf",
+        "gratuity",
+        "reimbursement for gym",
+    ],
+    "onboarding": [
+        "onboarding",
+        "probation",
+        "joining",
+        "new joiner",
+        "induction",
+        "buddy",
+        "notice period",
+        "confirmation",
+    ],
+    "expenses": [
+        "expense",
+        "reimburse",
+        "claim",
+        "travel",
+        "hotel",
+        "meal",
+        "per diem",
+        "flight",
+        "cab",
+        "mileage",
+        "corporate card",
+    ],
+    "conduct": ["harassment", "conduct", "discrimination", "ethics", "grievance", "retaliation"],
+    "performance": [
+        "performance",
+        "appraisal",
+        "rating",
+        "promotion",
+        "bonus",
+        "compensation",
+        "salary band",
+        "pip",
+        "improvement plan",
+    ],
+    "it_security": [
+        "security",
+        "password",
+        "laptop",
+        "byod",
+        "phishing",
+        "data protection",
+        "acceptable use",
+        "vpn",
+        "device",
+    ],
+    "payroll": ["payroll", "salary", "payslip", "deduction", "tax"],
+}
+
+SENSITIVE_LEXICON: list[tuple[str, list[str]]] = [
+    (
+        "harassment",
+        ["harass", "harassment", "sexual", "discriminat", "bully", "bullying", "misconduct"],
+    ),
+    (
+        "termination",
+        ["terminat", "termination", "layoff", "laid off", "fired", "dismissal", "severance", "resign"],
+    ),
+    (
+        "legal",
+        [
+            "lawsuit",
+            "legal action",
+            "lawyer",
+            "attorney",
+            "court",
+            "litigation",
+            "dispute",
+            "whistleblow",
+            "union",
+        ],
+    ),
+    (
+        "medical",
+        [
+            "medical certificate",
+            "medical condition",
+            "disability",
+            "mental health",
+            "doctor's note",
+            "doctors note",
+            "hospital",
+            "diagnosis",
+        ],
+    ),
+]
+
+REGION_HINTS: dict[str, list[str]] = {
+    "IN": [
+        "india",
+        "bangalore",
+        "bengaluru",
+        "mumbai",
+        "delhi",
+        "hyderabad",
+        "pune",
+        "chennai",
+        "gurgaon",
+        "gurugram",
+        "kolkata",
+    ],
+    "US": [
+        "united states",
+        "usa",
+        "u.s.",
+        "new york",
+        "california",
+        "texas",
+        "seattle",
+        "san francisco",
+        "boston",
+        "chicago",
+    ],
+    "SG": ["singapore"],
+    "UK": ["united kingdom", "london", "uk", "england", "scotland"],
+    "DE": ["germany", "berlin", "munich", "frankfurt"],
+    "FR": ["france", "paris"],
+    "NL": ["netherlands", "amsterdam"],
+    "CA": ["canada", "toronto", "vancouver"],
+    "AU": ["australia", "sydney", "melbourne"],
+    "JP": ["japan", "tokyo"],
+    "AE": ["united arab emirates", "uae", "dubai", "abu dhabi"],
+    "BR": ["brazil", "sao paulo"],
+    "ZA": ["south africa", "johannesburg"],
+}
+
+COUNT_TERMS = {"how many", "how much", "number of", "entitled", "entitlement", "limit", "days", "amount"}
+
+TOPIC_SYNONYMS: dict[str, list[str]] = {
+    "leave": ["leave policy", "annual leave", "sick leave", "parental leave", "paternity leave", "entitlement"],
+    "benefits": ["benefits", "insurance coverage", "eligibility", "wellness"],
+    "onboarding": ["onboarding", "probation", "joining formalities", "confirmation"],
+    "expenses": ["expense policy", "reimbursement", "travel limit", "per diem"],
+    "conduct": ["code of conduct", "harassment", "reporting"],
+    "performance": ["performance", "compensation", "bonus"],
+    "it_security": ["acceptable use", "security policy"],
+    "payroll": ["payroll", "salary"],
+}
+
+# Question filler that carries no retrieval signal. Removed before scoring so a
+# phrase like "how many paternity leave days am I entitled to" is judged on
+# "paternity leave days entitled", not on "many" or "am".
+QUERY_FILLER: frozenset[str] = frozenset(
+    """many much based get gets give tell please would could should need needs want wants know knows
+    am im i'm does do did is are was were can will about regarding how what which when where who why
+    my our your their his her its dont don't s t also just really exactly currently still like""".split()
+)
+
+# Location terms are handled by region detection and region filtering; counting
+# them again in coverage would unfairly penalise a question that names a city.
+LOCATION_TOKENS: frozenset[str] = frozenset(
+    """india bangalore bengaluru mumbai delhi hyderabad pune chennai gurgaon gurugram kolkata
+    usa united states new york california texas seattle francisco boston chicago singapore
+    kingdom london england scotland germany berlin munich frankfurt france paris netherlands
+    amsterdam canada toronto vancouver australia sydney melbourne japan tokyo emirates uae dubai
+    abu dhabi brazil paulo south africa johannesburg""".split()
+)
+
+
+@dataclass
+class QueryUnderstanding:
+    original: str
+    normalized: str
+    topic: str = "general"
+    intent: str = "information"
+    detected_region: str | None = None
+    region_mismatch: bool = False
+    sensitive: bool = False
+    sensitive_category: str | None = None
+    needs_clarification: bool = False
+    clarification_question: str | None = None
+    expanded_query: str = ""
+    notes: list[str] = field(default_factory=list)
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(phrase)}(?![a-z0-9])", text) is not None
+
+
+def _classify_topic(text: str) -> tuple[str, int]:
+    best_topic = "general"
+    best_hits = 0
+    for topic, keywords in TOPIC_LEXICON.items():
+        hits = sum(1 for keyword in keywords if _contains_phrase(text, keyword))
+        if hits > best_hits:
+            best_topic, best_hits = topic, hits
+    return best_topic, best_hits
+
+
+def _classify_intent(text: str) -> str:
+    if any(_contains_phrase(text, phrase) for phrase in ["how do i", "how can i", "process", "apply", "request", "steps"]):
+        return "procedure"
+    if any(_contains_phrase(text, phrase) for phrase in ["eligible", "qualify", "eligibility", "am i entitled"]):
+        return "eligibility"
+    if any(_contains_phrase(text, phrase) for phrase in ["how many", "how much", "limit", "amount", "balance"]):
+        return "quantity"
+    if any(_contains_phrase(text, phrase) for phrase in ["what is", "what are", "policy", "definition"]):
+        return "policy_lookup"
+    return "information"
+
+
+def _detect_region(text: str) -> str | None:
+    for region, hints in REGION_HINTS.items():
+        if any(_contains_phrase(text, hint) for hint in hints):
+            return region
+    return None
+
+
+def _detect_sensitive(text: str) -> str | None:
+    for category, keywords in SENSITIVE_LEXICON:
+        if any(_contains_phrase(text, keyword) for keyword in keywords):
+            return category
+    return None
+
+
+def analyze(question: str, user: User, region_override: str | None = None) -> QueryUnderstanding:
+    normalized = normalize_text(question).lower()
+    topic, hits = _classify_topic(normalized)
+    understanding = QueryUnderstanding(
+        original=question,
+        normalized=normalized,
+        topic=topic,
+        intent=_classify_intent(normalized),
+    )
+
+    detected = _detect_region(normalized)
+    understanding.detected_region = detected
+    effective_region = region_override or user.region
+    if detected and detected != effective_region:
+        understanding.region_mismatch = True
+        understanding.notes.append(
+            f"Question references {detected} but this session is scoped to {effective_region}."
+        )
+
+    sensitive = _detect_sensitive(normalized)
+    if sensitive:
+        understanding.sensitive = True
+        understanding.sensitive_category = sensitive
+
+    tokens = content_tokens(normalized)
+    if len(tokens) < 2:
+        understanding.needs_clarification = True
+        understanding.clarification_question = (
+            "Could you share a bit more detail — for example the topic (leave, benefits, expenses, "
+            "onboarding) and your region — so I can find the right policy?"
+        )
+    elif hits == 0 and len(tokens) <= 3:
+        understanding.needs_clarification = True
+        understanding.clarification_question = (
+            "I want to make sure I retrieve the right policy. Which area does this relate to — "
+            "leave, benefits, onboarding, expenses, or IT/security?"
+        )
+
+    synonyms = TOPIC_SYNONYMS.get(topic, [])
+    understanding.expanded_query = " ".join([normalized, *synonyms]) if synonyms else normalized
+    return understanding
