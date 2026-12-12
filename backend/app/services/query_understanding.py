@@ -187,6 +187,39 @@ def _is_smalltalk(text: str) -> bool:
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned in SMALLTALK_MESSAGES
 
+
+# Common colloquial spellings mapped to standard terms before retrieval so a
+# casual question like "how is my day gonna be paid" still matches policy text.
+SLANG: dict[str, str] = {
+    "gonna": "going to",
+    "wanna": "want to",
+    "gotta": "got to",
+    "im": "i am",
+    "dont": "do not",
+    "doesnt": "does not",
+    "cant": "cannot",
+    "wont": "will not",
+    "youre": "you are",
+    "thats": "that is",
+    "whats": "what is",
+    "havent": "have not",
+    "isnt": "is not",
+}
+
+
+def _normalize_slang(text: str) -> str:
+    text = text.replace("gonna be paid", "paid")
+    for slang, standard in SLANG.items():
+        text = re.sub(rf"(?<![a-z0-9]){re.escape(slang)}(?![a-z0-9])", standard, text)
+    return text
+
+
+def _refine_topic(text: str, topic: str) -> str:
+    if topic == "general" and "paid" in text:
+        if any(term in text for term in ("day", "off", "leave", "holiday", "absence", "sick")):
+            return "leave"
+    return topic
+
 TOPIC_SYNONYMS: dict[str, list[str]] = {
     "leave": ["leave policy", "annual leave", "sick leave", "parental leave", "paternity leave", "entitlement"],
     "benefits": ["benefits", "insurance coverage", "eligibility", "wellness"],
@@ -276,8 +309,9 @@ def _detect_sensitive(text: str) -> str | None:
 
 
 def analyze(question: str, user: User, region_override: str | None = None) -> QueryUnderstanding:
-    normalized = normalize_text(question).lower()
+    normalized = _normalize_slang(normalize_text(question).lower())
     topic, hits = _classify_topic(normalized)
+    topic = _refine_topic(normalized, topic)
     understanding = QueryUnderstanding(
         original=question,
         normalized=normalized,
@@ -310,13 +344,12 @@ def analyze(question: str, user: User, region_override: str | None = None) -> Qu
             "Could you share a bit more detail — for example the topic (leave, benefits, expenses, "
             "onboarding) and your region — so I can find the right policy?"
         )
-    elif hits == 0 and len(tokens) <= 3:
-        understanding.needs_clarification = True
-        understanding.clarification_question = (
-            "I want to make sure I retrieve the right policy. Which area does this relate to — "
-            "leave, benefits, onboarding, expenses, or IT/security?"
-        )
 
     synonyms = TOPIC_SYNONYMS.get(topic, [])
-    understanding.expanded_query = " ".join([normalized, *synonyms]) if synonyms else normalized
+    # Only widen the query when it had no topical signal; expanding a query that
+    # already matched the lexicon dilutes ranking and loses precise passages.
+    if hits == 0 and synonyms:
+        understanding.expanded_query = " ".join([normalized, *synonyms])
+    else:
+        understanding.expanded_query = normalized
     return understanding

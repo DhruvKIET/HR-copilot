@@ -244,7 +244,7 @@ def answer_question(
         else:
             # ------------------------------------------------------------ stage 2
             t0 = time.perf_counter()
-            retrieval = retrieve(db, user, understanding.normalized, top_k=7)
+            retrieval = retrieve(db, user, understanding.expanded_query or understanding.normalized, top_k=7)
             retrieval_attempts += 1
             builder.timings["retrieval_ms"] = _ms(t0)
             builder.event(
@@ -310,7 +310,7 @@ def answer_question(
                 re_retrieval = True
                 t0 = time.perf_counter()
                 retrieval = retrieve(
-                    db, user, understanding.normalized, top_k=10
+                    db, user, understanding.expanded_query or understanding.normalized, top_k=10
                 )
                 retrieval_attempts += 1
                 suff = evaluate(retrieval, understanding, user, threshold)
@@ -411,7 +411,7 @@ def answer_question(
                     )
                 else:
                     # Give the partial answer better recall.
-                    partial_retrieval = retrieve(db, user, understanding.normalized, top_k=10)
+                    partial_retrieval = retrieve(db, user, understanding.expanded_query or understanding.normalized, top_k=10)
                     retrieval_attempts += 1
                     weights = partial_retrieval.term_weights
                     answer = build_internal_answer(
