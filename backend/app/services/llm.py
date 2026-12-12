@@ -117,21 +117,23 @@ class OpenAICompatibleLLM(LLMClient):
         if text:
             return LLMResult(text=text, provider=f"openai:{used_model or self.model}")
 
-        # Second attempt: pin an explicit fallback model. Some free router
-        # targets return an empty completion rather than an error, which does
-        # not trigger OpenRouter's own fallback routing.
-        if fallbacks:
+        # Second stage: some free router targets return an empty 200 completion
+        # rather than an error, which does not trigger OpenRouter's own fallback
+        # routing. Pin each fallback explicitly until one returns content.
+        errors = [error] if error else []
+        for candidate in list(dict.fromkeys(fallbacks))[:2]:
             retry_payload = dict(base_payload)
-            retry_payload["model"] = fallbacks[0]
-            remaining = ([fallbacks[0], *fallbacks[1:]])[:3]
-            if len(remaining) > 1:
-                retry_payload["models"] = remaining
+            retry_payload["model"] = candidate
             text2, used2, error2 = self._call(retry_payload, headers)
             if text2:
-                return LLMResult(text=text2, provider=f"openai:{used2 or fallbacks[0]}")
-            error = f"{error or 'no text'} | retry: {error2 or 'no text'}"
+                return LLMResult(text=text2, provider=f"openai:{used2 or candidate}")
+            errors.append(f"{candidate}: {error2 or 'no text'}")
 
-        return LLMResult(text="", provider=f"openai:{self.model}", error=(error or "")[:600])
+        return LLMResult(
+            text="",
+            provider=f"openai:{self.model}",
+            error=" | ".join(e for e in errors if e)[:600],
+        )
 
 
 class OllamaLLM(LLMClient):

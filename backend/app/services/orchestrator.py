@@ -438,6 +438,11 @@ def answer_question(
                     "answer_generation",
                     "ok",
                     f"Generated web-assisted answer with {len(answer.web_citations)} external citation(s).",
+                    detail={
+                        "provider": answer.provider,
+                        "web_citation_ids": [c["id"] for c in answer.web_citations],
+                        "redaction_counts": answer.redaction_counts,
+                    },
                 )
                 answer_provider = answer.provider
                 if answer.warnings:

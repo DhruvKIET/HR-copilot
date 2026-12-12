@@ -18,9 +18,9 @@ services:
       - key: LLM_PROVIDER
         value: openai
       - key: LLM_MODEL
-        value: openrouter/free
+        value: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
       - key: LLM_FALLBACK_MODELS
-        value: meta/muse-ember-1.1:free,nvidia/nemotron-3-ultra-550b-a55b:free
+        value: nvidia/nemotron-3.5-super-vl:free,openrouter/free
       - key: OPENAI_BASE_URL
         value: https://openrouter.ai/api/v1
       - key: LLM_TIMEOUT_SECONDS
