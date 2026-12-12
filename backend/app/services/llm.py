@@ -97,8 +97,10 @@ class OpenAICompatibleLLM(LLMClient):
         }
         if "openrouter.ai" in self.base_url:
             # OpenRouter app-attribution headers (optional, aid tracking/support).
-            headers["HTTP-Referer"] = "https://hr-copilot.onrender.com"
-            headers["X-OpenRouter-Title"] = "Enterprise HR Copilot"
+            if settings.openrouter_http_referer:
+                headers["HTTP-Referer"] = settings.openrouter_http_referer
+            if settings.openrouter_app_title:
+                headers["X-OpenRouter-Title"] = settings.openrouter_app_title
         base_payload = {
             "model": self.model,
             "temperature": 0.0,

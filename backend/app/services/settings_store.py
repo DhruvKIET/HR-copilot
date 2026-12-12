@@ -48,11 +48,11 @@ def get_value(db: Session, key: str, default: Any) -> Any:
 def get_runtime(db: Session) -> RuntimeConfig:
     ensure_settings(db)
     return RuntimeConfig(
-        sufficiency_threshold=float(get_value(db, "sufficiency_threshold", 0.40)),
-        min_coverage_for_answer=float(get_value(db, "min_coverage_for_answer", 0.35)),
-        web_allowed_domains=list(get_value(db, "web_allowed_domains", []) or []),
-        sensitive_escalation_enabled=bool(get_value(db, "sensitive_escalation_enabled", True)),
-        pii_redaction_enabled=bool(get_value(db, "pii_redaction_enabled", True)),
+        sufficiency_threshold=float(get_value(db, "sufficiency_threshold", DEFAULTS["sufficiency_threshold"])),
+        min_coverage_for_answer=float(get_value(db, "min_coverage_for_answer", DEFAULTS["min_coverage_for_answer"])),
+        web_allowed_domains=list(get_value(db, "web_allowed_domains", DEFAULTS["web_allowed_domains"]) or []),
+        sensitive_escalation_enabled=bool(get_value(db, "sensitive_escalation_enabled", DEFAULTS["sensitive_escalation_enabled"])),
+        pii_redaction_enabled=bool(get_value(db, "pii_redaction_enabled", DEFAULTS["pii_redaction_enabled"])),
     )
 
 

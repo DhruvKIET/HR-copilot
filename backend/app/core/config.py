@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     llm_fallback_models: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str | None = None
+    openrouter_http_referer: str = ""
+    openrouter_app_title: str = ""
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1"
     llm_timeout_seconds: float = 25.0

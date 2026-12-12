@@ -10,13 +10,15 @@ export function SettingsPage() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [threshold, setThreshold] = useState(0.4);
-  const [coverage, setCoverage] = useState(0.35);
+  const [threshold, setThreshold] = useState<number | null>(null);
+  const [coverage, setCoverage] = useState<number | null>(null);
   const [domains, setDomains] = useState("");
   const [sensitive, setSensitive] = useState(true);
   const [redaction, setRedaction] = useState(true);
 
   const isHr = user?.role === "hr_admin";
+  const thresholdValue = threshold ?? 0;
+  const coverageValue = coverage ?? 0;
 
   function hydrate(next: AppSettings) {
     setSettings(next);
@@ -49,7 +51,7 @@ export function SettingsPage() {
   }, [user?.id]);
 
   async function save() {
-    if (!user || !settings) return;
+    if (!user || !settings || threshold == null || coverage == null) return;
     setSaving(true);
     try {
       const domainList = domains
@@ -108,19 +110,19 @@ export function SettingsPage() {
           <div className="slider-row">
             <div className="slider-head">
               <span>Answer threshold</span>
-              <strong>{threshold.toFixed(2)}</strong>
+              <strong>{thresholdValue.toFixed(2)}</strong>
             </div>
             <input
               type="range"
               min={0}
               max={1}
               step={0.01}
-              value={threshold}
+              value={thresholdValue}
               disabled={!isHr}
               onChange={(event) => setThreshold(Number(event.target.value))}
             />
-            <div className="muted small">Current question is answered only at or above {pct(threshold)}.</div>
-            {threshold > 0.8 && (
+            <div className="muted small">Current question is answered only at or above {pct(thresholdValue)}.</div>
+            {thresholdValue > 0.8 && (
               <div className="alert alert-warn">Very strict: most questions will escalate to HR review.</div>
             )}
           </div>
@@ -128,14 +130,14 @@ export function SettingsPage() {
           <div className="slider-row">
             <div className="slider-head">
               <span>Minimum coverage</span>
-              <strong>{coverage.toFixed(2)}</strong>
+              <strong>{coverageValue.toFixed(2)}</strong>
             </div>
             <input
               type="range"
               min={0}
               max={1}
               step={0.01}
-              value={coverage}
+              value={coverageValue}
               disabled={!isHr}
               onChange={(event) => setCoverage(Number(event.target.value))}
             />

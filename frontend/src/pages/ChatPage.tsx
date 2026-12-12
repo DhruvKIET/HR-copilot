@@ -26,7 +26,7 @@ const BASE_SAMPLES = [
 ];
 
 export function ChatPage() {
-  const { user } = useDemo();
+  const { user, health } = useDemo();
   const { notify } = useToast();
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
@@ -102,7 +102,9 @@ export function ChatPage() {
               <span>BM25 + dense vectors fused with reciprocal rank fusion.</span>
             </div>
             <div className="capability">
-              <strong>0.40 guardrail</strong>
+              <strong>
+                {health?.threshold != null ? `${health.threshold.toFixed(2)} guardrail` : "Guardrail"}
+              </strong>
               <span>Below-threshold questions escalate instead of hallucinating.</span>
             </div>
             <div className="capability">

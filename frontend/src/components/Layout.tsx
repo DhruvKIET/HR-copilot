@@ -114,7 +114,9 @@ export function Layout() {
             <span className="demo-chip" title="All seeded documents are synthetic demo content.">
               Synthetic demo data
             </span>
-            <span className="threshold-chip">Guardrail ≥ {health?.threshold?.toFixed(2) ?? "0.40"}</span>
+            <span className="threshold-chip">
+              Guardrail ≥ {health?.threshold != null ? health.threshold.toFixed(2) : "—"}
+            </span>
           </div>
         </header>
 

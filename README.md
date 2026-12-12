@@ -287,6 +287,7 @@ Copy `.env.example` to `.env`; all values are optional.
 | `DEMO_DEFAULT_USER_ID` | `u-1001` | Identity when the header is absent |
 | `LLM_PROVIDER` | `demo` | `demo`, `openai`, `ollama` |
 | `LLM_MODEL` / `OPENAI_API_KEY` / `OPENAI_BASE_URL` | — | OpenAI-compatible answer model |
+| `OPENROUTER_HTTP_REFERER` / `OPENROUTER_APP_TITLE` | — | Optional attribution headers for OpenRouter |
 | `OLLAMA_BASE_URL` / `OLLAMA_MODEL` | localhost | Local Ollama answer model |
 | `EMBEDDING_PROVIDER` | `local` | `local`, `openai`, `sentence-transformers` |
 | `EMBEDDING_DIM` | `1024` | Local hash dimension |

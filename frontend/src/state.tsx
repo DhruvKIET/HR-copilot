@@ -28,9 +28,7 @@ const STORAGE_KEY = "hr-copilot.demo-user";
 
 export function DemoProvider({ children }: { children: ReactNode }) {
   const [users, setUsers] = useState<DemoUser[]>([]);
-  const [userId, setUserIdState] = useState<string>(
-    () => localStorage.getItem(STORAGE_KEY) || "u-1001",
-  );
+  const [userId, setUserIdState] = useState<string>(() => localStorage.getItem(STORAGE_KEY) || "");
   const [health, setHealth] = useState<Health | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
