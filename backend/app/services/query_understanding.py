@@ -166,26 +166,39 @@ REGION_HINTS: dict[str, list[str]] = {
 
 COUNT_TERMS = {"how many", "how much", "number of", "entitled", "entitlement", "limit", "days", "amount"}
 
-# Whole-message small talk (greetings, thanks, capability questions). Detected on
-# the cleaned message so a real policy question that merely starts with "hi"
-# still goes through retrieval.
-SMALLTALK_MESSAGES: frozenset[str] = frozenset(
-    {
-        "hello", "hi", "hey", "hiya", "yo", "greetings", "namaste",
-        "hello there", "hi there", "hey there",
-        "good morning", "good afternoon", "good evening", "good day",
-        "thanks", "thank you", "thanks a lot", "thank you so much", "thx", "ty", "cheers",
-        "bye", "goodbye", "bye bye", "see you", "see ya",
-        "help", "help me", "who are you", "what can you do", "what do you do",
-        "how are you", "how are you doing", "how is it going", "hows it going",
-    }
+# Whole-message small talk (greetings, thanks, capability questions). Patterns
+# allow repeated letters ("hii", "heyy", "hellooo") and are matched against the
+# whole cleaned message, so a real policy question that starts with "hi" is
+# still routed through retrieval.
+SMALLTALK_PATTERNS: tuple[str, ...] = (
+    r"(hi+|hey+|hello+|hiya|howdy|yo+|greetings|namaste)( there| all| everyone| folks)?",
+    r"(what s up|sup|wassup)",
+    r"good (morning|afternoon|evening|day)",
+    r"(thanks?|thank you|thx|ty|cheers)( a lot| so much| very much)?",
+    r"(bye+|goodbye|see (you|ya))( there| soon)?",
+    r"(help|help me|who are you|what can you do|what do you do)",
+    r"(can|could|would|will) (you )?help( me)?",
+    r"(i )?(need|want) (some )?help",
+    r"how (are you|are you doing|is it going|s it going|is everything)",
+)
+
+_SMALLTALK_RE = re.compile("|".join(f"(?:{pattern})" for pattern in SMALLTALK_PATTERNS))
+
+_GREETING_PREFIX = re.compile(
+    r"^(hi+|hey+|hello+|hiya|howdy|yo+|greetings|good (morning|afternoon|evening|day))[\s,!.~-]*"
 )
 
 
 def _is_smalltalk(text: str) -> bool:
-    cleaned = re.sub(r"[^a-z0-9'\s]", " ", text)
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", text)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
-    return cleaned in SMALLTALK_MESSAGES
+    return bool(cleaned) and _SMALLTALK_RE.fullmatch(cleaned) is not None
+
+
+def _strip_greeting(text: str) -> str:
+    """Drop a leading greeting so 'hi, how many...' is judged on the question."""
+    stripped = _GREETING_PREFIX.sub("", text, count=1).strip()
+    return stripped
 
 
 # Common colloquial spellings mapped to standard terms before retrieval so a
@@ -310,6 +323,10 @@ def _detect_sensitive(text: str) -> str | None:
 
 def analyze(question: str, user: User, region_override: str | None = None) -> QueryUnderstanding:
     normalized = _normalize_slang(normalize_text(question).lower())
+    if not _is_smalltalk(normalized):
+        stripped = _strip_greeting(normalized)
+        if stripped:
+            normalized = stripped
     topic, hits = _classify_topic(normalized)
     topic = _refine_topic(normalized, topic)
     understanding = QueryUnderstanding(
