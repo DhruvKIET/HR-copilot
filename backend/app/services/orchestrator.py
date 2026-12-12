@@ -395,6 +395,10 @@ def answer_question(
                     retrieval = partial_retrieval
                 builder.timings["answer_ms"] = _ms(t0)
                 answer_provider = answer.provider
+                if answer.warnings:
+                    for warning in answer.warnings:
+                        if warning not in warnings:
+                            warnings.append(warning)
                 if not answer.text:
                     builder.event(
                         "answer_generation",
@@ -436,6 +440,10 @@ def answer_question(
                     f"Generated web-assisted answer with {len(answer.web_citations)} external citation(s).",
                 )
                 answer_provider = answer.provider
+                if answer.warnings:
+                    for warning in answer.warnings:
+                        if warning not in warnings:
+                            warnings.append(warning)
 
             # ------------------------------------------------------------ stage 7
             if decision.requires_escalation:
