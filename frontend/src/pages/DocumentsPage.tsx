@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   api,
   formatDay,
@@ -11,7 +11,7 @@ import { DocsIcon, RefreshIcon, SearchIcon, TrashIcon, UploadIcon } from "../com
 import { EmptyState, Field, Skeleton } from "../components/ui";
 import { useDemo, useToast } from "../state";
 
-const REGIONS: Region[] = ["IN", "US", "SG", "UK", "GLOBAL"];
+const REGIONS: Region[] = ["IN", "GLOBAL"];
 
 export function DocumentsPage() {
   const { user, refreshHealth } = useDemo();
@@ -21,6 +21,7 @@ export function DocumentsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [showUpload, setShowUpload] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   const isHr = user?.role === "hr_admin";
 
@@ -49,15 +50,17 @@ export function DocumentsPage() {
     );
   }, [documents, query]);
 
-  async function act(id: string, action: () => Promise<unknown>, success: string) {
+  async function act(id: string, action: () => Promise<unknown>, success: string): Promise<boolean> {
     setBusyId(id);
     try {
       await action();
       notify(success, "success");
       await load();
       await refreshHealth();
+      return true;
     } catch (error) {
       notify(error instanceof Error ? error.message : "Action failed.", "error");
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -69,7 +72,7 @@ export function DocumentsPage() {
         <div>
           <p>
             {isHr
-              ? "Upload, version, re-index and retire policy documents. All ten seeded files are synthetic demo content."
+              ? "Create, review, edit, re-index and retire India or global policy documents."
               : "These are the active documents your role and region can retrieve from. Restricted documents are omitted entirely."}
           </p>
         </div>
@@ -134,6 +137,7 @@ export function DocumentsPage() {
             </thead>
             <tbody>
               {filtered.map((doc) => (
+                <Fragment key={doc.id}>
                 <tr key={doc.id} className={busyId === doc.id ? "row-busy" : ""}>
                   <td>
                     <div className="doc-title">{doc.title}</div>
@@ -155,6 +159,14 @@ export function DocumentsPage() {
                   {isHr && (
                     <td className="right">
                       <div className="row-actions">
+                        <button
+                          type="button"
+                          className="small-button"
+                          disabled={busyId === doc.id}
+                          onClick={() => setEditingId((current) => current === doc.id ? null : doc.id)}
+                        >
+                          {editingId === doc.id ? "Close edit" : "Edit"}
+                        </button>
                         <button
                           type="button"
                           className="icon-button"
@@ -200,12 +212,103 @@ export function DocumentsPage() {
                     </td>
                   )}
                 </tr>
+                {isHr && editingId === doc.id && (
+              <tr key={`${doc.id}-edit`}>
+                <td colSpan={8}>
+                  <DocumentEditForm
+                    document={doc}
+                    onCancel={() => setEditingId(null)}
+                    onSave={async (patch) => {
+                      const saved = await act(
+                        doc.id,
+                        () => api.updateDocument(user!.id, doc.id, patch),
+                        `Updated “${doc.title}”.`,
+                      );
+                      if (saved) setEditingId(null);
+                    }}
+                  />
+                </td>
+              </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
         </div>
       )}
     </div>
+  );
+}
+
+function DocumentEditForm({
+  document,
+  onCancel,
+  onSave,
+}: {
+  document: DocumentRecord;
+  onCancel: () => void;
+  onSave: (patch: Partial<Pick<DocumentRecord, "title" | "version" | "effective_date" | "region" | "access_role" | "status">>) => Promise<void>;
+}) {
+  const [title, setTitle] = useState(document.title);
+  const [version, setVersion] = useState(document.version);
+  const [effectiveDate, setEffectiveDate] = useState(document.effective_date ?? "");
+  const [region, setRegion] = useState<Region>(document.region as Region);
+  const [accessRole, setAccessRole] = useState<Role>(document.access_role as Role);
+  const [status, setStatus] = useState<DocumentRecord["status"]>(document.status);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await onSave({
+        title: title.trim(),
+        version: version.trim(),
+        effective_date: effectiveDate || null,
+        region,
+        access_role: accessRole,
+        status,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="panel document-edit-form" onSubmit={submit}>
+      <h3 className="panel-title">Edit document metadata</h3>
+      <div className="form-grid">
+        <Field label="Title"><input value={title} required minLength={2} maxLength={240} onChange={(event) => setTitle(event.target.value)} /></Field>
+        <Field label="Version"><input value={version} required maxLength={24} onChange={(event) => setVersion(event.target.value)} /></Field>
+        <Field label="Region">
+          <select value={region} onChange={(event) => setRegion(event.target.value as Region)}>
+            {REGIONS.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </Field>
+        <Field label="Minimum access role">
+          <select value={accessRole} onChange={(event) => setAccessRole(event.target.value as Role)}>
+            <option value="employee">Employee</option>
+            <option value="manager">Manager</option>
+            <option value="hr_admin">HR Admin</option>
+          </select>
+        </Field>
+        <Field label="Effective date" hint="Leave blank for always effective">
+          <input type="date" value={effectiveDate} onChange={(event) => setEffectiveDate(event.target.value)} />
+        </Field>
+        <Field label="Status">
+          <select value={status} onChange={(event) => setStatus(event.target.value as DocumentRecord["status"])}>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </Field>
+      </div>
+      <div className="form-actions">
+        <button type="submit" className="primary-button" disabled={busy || title.trim().length < 2 || !version.trim()}>
+          {busy ? "Saving…" : "Save changes"}
+        </button>
+        <button type="button" className="small-button" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
   );
 }
 

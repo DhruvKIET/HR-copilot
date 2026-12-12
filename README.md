@@ -123,11 +123,12 @@ npm run build      # production build in frontend\dist
 
 ### UI screens
 
-- **Ask Copilot** — role/region-aware chat, sample questions, status badge,
+- **Ask Copilot** — India-scoped, role-aware chat with persistent personal history;
+  remove items from the chat view while retaining audit records. Includes sample questions, status badge,
   sufficiency meter with threshold marker, inline `[n]` markers, citation cards,
   decision reason, warnings, feedback and a trace drawer.
 - **Documents** — visible corpus, filters, HR upload (PDF/DOCX/MD/TXT),
-  re-index, activate/deactivate and delete.
+  metadata editing, re-index, activate/deactivate and delete.
 - **Traces** — audit summary cards, status/role/region filters, paginated table,
   full execution timeline, evidence and timings.
 - **Escalations** — HR-only queue with category/status filters, assignment,
@@ -250,8 +251,11 @@ All endpoints are under `/api`. Authenticated endpoints accept the demo header
 | `GET` | `/health` | Public | DB counts, provider status, active threshold |
 | `GET` | `/users` | Public | Demo identity picker |
 | `POST` | `/chat` | Any user | Run the full agent pipeline |
+| `GET` | `/chat/history` | Owner | List personal chat history |
+| `DELETE` | `/chat/history/{trace_id}` | Owner | Hide a history item; keep its audit trace |
 | `POST` | `/feedback` | Owner / HR | Store helpfulness on a trace |
 | `GET` | `/documents` | Any user | Visible corpus (role + region scoped) |
+| `GET` | `/documents/{id}` | Any user | Read one visible document |
 | `POST` | `/documents/upload` | HR admin | Upload and index a policy |
 | `POST` | `/documents/{id}/reindex` | HR admin | Recompute chunks/embeddings |
 | `PATCH` | `/documents/{id}` | HR admin | Title, status, version, region, access, effective date |

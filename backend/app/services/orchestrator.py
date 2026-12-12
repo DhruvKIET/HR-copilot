@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from ..core.config import POLICY_REGION, POLICY_REGION_NAME, settings
+from ..core.config import settings
 from ..models import Trace, User
 from ..schemas import (
     ChatResponse,
@@ -189,7 +189,7 @@ def answer_question(
         builder.event(
             "query_understanding",
             "ok",
-            f"Topic={understanding.topic}, intent={understanding.intent}, region={POLICY_REGION}",
+            f"Topic={understanding.topic}, intent={understanding.intent}, region={user.region}",
             builder.timings["understanding_ms"],
             {
                 "topic": understanding.topic,
@@ -247,7 +247,7 @@ def answer_question(
                 user,
                 understanding.expanded_query or understanding.normalized,
                 top_k=7,
-                policy_region=POLICY_REGION,
+                policy_region=user.region,
             )
             retrieval_attempts += 1
             builder.timings["retrieval_ms"] = _ms(t0)
@@ -262,7 +262,7 @@ def answer_question(
                     "candidate_count": retrieval.candidate_count,
                     "selected_chunk_ids": [e.chunk_id for e in retrieval.evidence],
                     "filtered_injection": retrieval.filtered_injection,
-                    "scope": {"role": user.role, "region": POLICY_REGION},
+                    "scope": {"role": user.role, "region": user.region},
                 },
             )
             if retrieval.filtered_injection:
@@ -318,7 +318,7 @@ def answer_question(
                     user,
                     understanding.expanded_query or understanding.normalized,
                     top_k=10,
-                    policy_region=POLICY_REGION,
+                    policy_region=user.region,
                 )
                 retrieval_attempts += 1
                 suff = evaluate(retrieval, understanding, user, threshold)
@@ -369,25 +369,11 @@ def answer_question(
             if decision.action == "web_fallback":
                 t0 = time.perf_counter()
                 scoped_query = understanding.expanded_query
-                if POLICY_REGION_NAME.lower() not in scoped_query.lower():
-                    scoped_query = f"{scoped_query} {POLICY_REGION_NAME}"
+                if user.region.lower() not in scoped_query.lower():
+                    scoped_query = f"{scoped_query} {user.region}"
                 results, web_status, web_error = search_web(
                     scoped_query, runtime.web_allowed_domains
                 )
-                if POLICY_REGION == "IN":
-                    india_results = []
-                    for result in results:
-                        haystack = f"{result.title} {result.snippet} {result.url} {result.domain}".lower()
-                        if (
-                            "india" in haystack
-                            or "indian" in haystack
-                            or result.domain.lower().endswith(".in")
-                            or ".gov.in" in result.domain.lower()
-                        ):
-                            india_results.append(result)
-                    if len(india_results) != len(results):
-                        web_error = "External results outside India were excluded."
-                    results = india_results
                 builder.timings["web_search_ms"] = _ms(t0)
                 web_used = web_status == "used"
                 builder.event(
@@ -432,7 +418,7 @@ def answer_question(
                         suff,
                         weights,
                         partial=False,
-                        user_region=POLICY_REGION,
+                        user_region=user.region,
                     )
                 else:
                     # Give the partial answer better recall.
@@ -441,7 +427,7 @@ def answer_question(
                         user,
                         understanding.expanded_query or understanding.normalized,
                         top_k=10,
-                        policy_region=POLICY_REGION,
+                        policy_region=user.region,
                     )
                     retrieval_attempts += 1
                     weights = partial_retrieval.term_weights
@@ -452,7 +438,7 @@ def answer_question(
                         suff,
                         weights,
                         partial=True,
-                        user_region=POLICY_REGION,
+                        user_region=user.region,
                     )
                     retrieval = partial_retrieval
                 builder.timings["answer_ms"] = _ms(t0)

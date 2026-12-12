@@ -11,8 +11,6 @@ DATA_DIR = BACKEND_DIR / "data"
 UPLOAD_DIR = DATA_DIR / "uploads"
 DEMO_DOCS_DIR = BACKEND_DIR / "demo_docs"
 DEFAULT_FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
-POLICY_REGION = "IN"
-POLICY_REGION_NAME = "India"
 
 
 class Settings(BaseSettings):

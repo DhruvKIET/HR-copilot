@@ -36,8 +36,8 @@ def test_documents_respect_role_and_region(client):
     assert "US Leave and Time Off Policy" not in titles  # region isolation
 
     admin_docs = client.get("/api/documents", headers=HR).json()
-    assert len(admin_docs) == 9
-    assert all(doc["region"] in {"IN", "GLOBAL"} for doc in admin_docs)
+    assert len(admin_docs) == 10
+    assert all(doc["region"] in {"IN", "US", "GLOBAL"} for doc in admin_docs)
 
 
 def test_sufficient_internal_answer_with_citation(client):
@@ -104,13 +104,14 @@ def test_regional_precedence_and_isolation(client):
     assert india["citations"][0]["title"] == "India HR Handbook"
 
     us = ask(client, US_EMPLOYEE, "How many annual leave days do I get?")
-    assert us["status"] == "needs_hr_review"
-    assert us["citations"] == []
+    assert us["status"] == "answered_internal"
+    assert "15 days" in us["answer"]
+    assert us["citations"][0]["title"] == "US Leave and Time Off Policy"
 
-    # All sessions are application-wide India scoped.
+    # Singapore falls back to the global framework when no region-specific policy exists.
     singapore = ask(client, SG_EMPLOYEE, "How many paternity leave days do I get?")
-    assert singapore["status"] == "needs_hr_review"
-    assert singapore["citations"] == []
+    assert singapore["status"] == "answered_internal"
+    assert singapore["citations"][0]["region"] == "GLOBAL"
 
 
 def test_rbac_hides_manager_only_policy(client):
@@ -176,6 +177,25 @@ def test_feedback_is_recorded(client):
     trace = client.get(f"/api/traces/{body['trace_id']}", headers=EMPLOYEE).json()
     assert trace["feedback_helpful"] is True
     assert trace["feedback_comment"] == "Clear and cited."
+
+
+def test_chat_history_is_persistent_and_hide_preserves_audit_trace(client):
+    body = ask(client, EMPLOYEE, "What is the hotel limit?")
+    history = client.get("/api/chat/history", headers=EMPLOYEE)
+    assert history.status_code == 200
+    assert any(item["id"] == body["trace_id"] for item in history.json())
+
+    hidden = client.delete(f"/api/chat/history/{body['trace_id']}", headers=EMPLOYEE)
+    assert hidden.status_code == 204
+    assert client.get("/api/chat/history", headers=EMPLOYEE).json() == []
+    assert client.get(f"/api/traces/{body['trace_id']}", headers=EMPLOYEE).status_code == 200
+
+
+def test_user_cannot_hide_another_users_chat_history(client):
+    body = ask(client, EMPLOYEE, "What is the hotel limit?")
+    hidden = client.delete(f"/api/chat/history/{body['trace_id']}", headers={"X-Employee-Id": "u-1004"})
+    assert hidden.status_code == 404
+    assert any(item["id"] == body["trace_id"] for item in client.get("/api/chat/history", headers=EMPLOYEE).json())
 
 
 def test_web_fallback_is_honest_without_provider(client):

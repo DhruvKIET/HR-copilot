@@ -268,6 +268,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ question }),
     }),
+  chatHistory: (employeeId: string) =>
+    request<Trace[]>("/api/chat/history", employeeId),
+  hideChatHistory: (employeeId: string, traceId: string) =>
+    request<void>(`/api/chat/history/${traceId}`, employeeId, { method: "DELETE" }),
   feedback: (employeeId: string, traceId: string, helpful: boolean, comment?: string) =>
     request<{ ok: boolean; trace_id: string }>("/api/feedback", employeeId, {
       method: "POST",

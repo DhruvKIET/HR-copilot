@@ -125,6 +125,16 @@ class Trace(Base):
     feedback_comment: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class HiddenChatHistory(Base):
+    __tablename__ = "hidden_chat_history"
+
+    user_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    trace_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("traces.id", ondelete="CASCADE"), primary_key=True
+    )
+    hidden_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
 class Escalation(Base):
     __tablename__ = "escalations"
 

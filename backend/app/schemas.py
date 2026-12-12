@@ -6,7 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Role = Literal["employee", "manager", "hr_admin"]
-Region = Literal["IN", "US", "SG", "UK", "GLOBAL"]
+Region = Literal["IN", "US", "SG", "UK", "DE", "FR", "NL", "CA", "AU", "JP", "AE", "BR", "ZA", "PH", "GLOBAL"]
 
 
 # --------------------------------------------------------------------------- users

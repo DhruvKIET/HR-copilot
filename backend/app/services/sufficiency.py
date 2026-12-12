@@ -74,15 +74,16 @@ def _freshness(effective_date: str | None) -> float:
     return 0.50
 
 
-def _authority(evidence: list[Evidence], user: User, policy_region: str = "IN") -> float:
+def _authority(evidence: list[Evidence], user: User, policy_region: str | None = None) -> float:
     if not evidence:
         return 0.0
+    region = policy_region or user.region
     weights = [0.5, 0.3, 0.2]
     total = 0.0
     weight_sum = 0.0
     for index, item in enumerate(evidence[:3]):
         weight = weights[index]
-        regional = 1.0 if item.region == policy_region else 0.85  # global framework is a floor
+        regional = 1.0 if item.region == region else 0.85  # global framework is a floor
         score = regional * _freshness(item.effective_date)
         total += weight * score
         weight_sum += weight

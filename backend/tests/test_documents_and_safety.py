@@ -60,15 +60,30 @@ def test_upload_ingest_update_and_delete(client):
 
     employee_docs = client.get("/api/documents", headers=EMPLOYEE).json()
     assert any(doc["id"] == created["id"] for doc in employee_docs)
+    assert client.get(f"/api/documents/{created['id']}", headers=EMPLOYEE).status_code == 200
 
     reindexed = client.post(f"/api/documents/{created['id']}/reindex", headers=HR)
     assert reindexed.status_code == 200
     assert reindexed.json()["chunk_count"] >= 1
 
     deactivated = client.patch(
-        f"/api/documents/{created['id']}", headers=HR, json={"status": "inactive"}
+        f"/api/documents/{created['id']}",
+        headers=HR,
+        json={
+            "status": "inactive",
+            "title": "Updated Synthetic Test Policy",
+            "version": "2.0",
+            "effective_date": None,
+            "region": "GLOBAL",
+            "access_role": "manager",
+        },
     )
     assert deactivated.status_code == 200
+    assert deactivated.json()["title"] == "Updated Synthetic Test Policy"
+    assert deactivated.json()["version"] == "2.0"
+    assert deactivated.json()["effective_date"] is None
+    assert deactivated.json()["region"] == "GLOBAL"
+    assert deactivated.json()["access_role"] == "manager"
     employee_docs = client.get("/api/documents", headers=EMPLOYEE).json()
     assert all(doc["id"] != created["id"] for doc in employee_docs)
 

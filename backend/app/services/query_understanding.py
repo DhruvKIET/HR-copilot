@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from ..core.config import POLICY_REGION
 from ..models import User
 from .text_utils import content_tokens, normalize_text
 
@@ -349,12 +348,7 @@ def analyze(question: str, user: User) -> QueryUnderstanding:
     detected_regions = _detect_regions(normalized)
     detected = _detect_region(normalized)
     understanding.detected_region = detected
-    effective_region = POLICY_REGION
-    if user.region != POLICY_REGION:
-        understanding.region_mismatch = True
-        understanding.notes.append(
-            f"This employee profile is scoped to {user.region}, not the configured policy region {POLICY_REGION}."
-        )
+    effective_region = user.region
     if detected_regions and any(region != effective_region for region in detected_regions):
         understanding.region_mismatch = True
         understanding.notes.append(

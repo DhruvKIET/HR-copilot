@@ -6,8 +6,6 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..core.config import POLICY_REGION
-
 from ..core.config import settings
 from ..db import get_db
 from ..models import Document, User
@@ -25,7 +23,10 @@ from ..services.settings_store import get_runtime
 
 router = APIRouter(tags=["documents"])
 
-VALID_REGIONS = {POLICY_REGION, "GLOBAL"}
+VALID_REGIONS = {
+    "IN", "US", "SG", "UK", "DE", "FR", "NL", "CA", "AU",
+    "JP", "AE", "BR", "ZA", "PH", "GLOBAL",
+}
 VALID_ROLES = {"employee", "manager", "hr_admin"}
 
 
@@ -43,7 +44,7 @@ def _visible_documents(db: Session, user: User) -> list[Document]:
         .where(
             Document.status == "active",
             Document.access_role.in_(roles),
-            Document.region.in_([POLICY_REGION, "GLOBAL"]),
+            Document.region.in_([user.region, "GLOBAL"]),
         )
         .order_by(Document.created_at.desc())
     )
@@ -59,6 +60,18 @@ def list_documents(
     HR admins additionally see inactive documents so they can re-activate them.
     """
     return [DocumentOut.model_validate(doc) for doc in _visible_documents(db, user)]
+
+
+@router.get("/documents/{document_id}", response_model=DocumentOut)
+def get_document(
+    document_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> DocumentOut:
+    document = db.get(Document, document_id)
+    if document is None or document not in _visible_documents(db, user):
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return DocumentOut.model_validate(document)
 
 
 @router.post("/documents/upload", response_model=DocumentOut)
@@ -124,9 +137,7 @@ def reindex(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     if document.region not in VALID_REGIONS:
-        raise HTTPException(status_code=403, detail="Document is outside the configured policy region.")
-    if document.region not in VALID_REGIONS:
-        raise HTTPException(status_code=403, detail="Document is outside the configured policy region.")
+        raise HTTPException(status_code=403, detail="Document is outside the configured regional scope.")
     runtime = get_runtime(db)
     try:
         reindex_document(db, document, pii_redaction=runtime.pii_redaction_enabled)
@@ -145,6 +156,8 @@ def update_document(
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
+    if document.region not in VALID_REGIONS:
+        raise HTTPException(status_code=403, detail="Document is outside the configured regional scope.")
 
     if payload.title is not None:
         document.title = payload.title
@@ -152,7 +165,7 @@ def update_document(
         document.status = payload.status
     if payload.version is not None:
         document.version = payload.version
-    if payload.effective_date is not None:
+    if "effective_date" in payload.model_fields_set:
         document.effective_date = payload.effective_date
     if payload.region is not None:
         if payload.region not in VALID_REGIONS:
@@ -179,6 +192,6 @@ def remove_document(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     if document.region not in VALID_REGIONS:
-        raise HTTPException(status_code=403, detail="Document is outside the configured policy region.")
+        raise HTTPException(status_code=403, detail="Document is outside the configured regional scope.")
     delete_document(db, document)
     return {"ok": True, "id": document_id}
