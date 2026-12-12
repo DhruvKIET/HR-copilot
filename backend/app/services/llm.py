@@ -51,30 +51,8 @@ class OpenAICompatibleLLM(LLMClient):
         self.api_key = api_key
         self.model = model
 
-    def generate(self, system: str, user: str) -> LLMResult:
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        if "openrouter.ai" in self.base_url:
-            # OpenRouter app-attribution headers (optional, aid tracking/support).
-            headers["HTTP-Referer"] = "https://hr-copilot.onrender.com"
-            headers["X-OpenRouter-Title"] = "Enterprise HR Copilot"
-        payload = {
-            "model": self.model,
-            "temperature": 0.0,
-            "max_tokens": 400,
-            "messages": [
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-        }
-        fallbacks = [m for m in settings.llm_fallback_list if m and m != self.model]
-        if fallbacks:
-            # OpenRouter (and compatible routers) try these in priority order on
-            # rate-limit / provider errors, keeping the request free when all
-            # entries are :free variants. OpenRouter allows at most 3 models.
-            payload["models"] = ([self.model, *fallbacks])[:3]
+    def _call(self, payload: dict, headers: dict) -> tuple[str | None, str | None, str | None]:
+        """Return (text, used_model, error). Never raises."""
         try:
             response = httpx.post(
                 f"{self.base_url}/chat/completions",
@@ -82,8 +60,6 @@ class OpenAICompatibleLLM(LLMClient):
                 json=payload,
                 timeout=settings.llm_timeout_seconds,
             )
-            provider = f"openai:{self.model}"
-            # Surface the provider's real error body instead of discarding it.
             if response.status_code >= 400:
                 snippet = " ".join(response.text.split())[:400]
                 hints = []
@@ -97,19 +73,65 @@ class OpenAICompatibleLLM(LLMClient):
                 if reset is not None:
                     hints.append(f"ratelimit-reset={reset}")
                 suffix = f" [{', '.join(hints)}]" if hints else ""
-                return LLMResult(
-                    text="",
-                    provider=provider,
-                    error=f"HTTP {response.status_code}: {snippet}{suffix}",
-                )
+                return None, None, f"HTTP {response.status_code}: {snippet}{suffix}"
             data = response.json()
             if "choices" not in data and "error" in data:
-                return LLMResult(text="", provider=provider, error=str(data["error"])[:400])
-            text = data["choices"][0]["message"]["content"].strip()
+                return None, data.get("model"), str(data["error"])[:400]
+            choices = data.get("choices") or []
+            message = (choices[0].get("message") if choices else None) or {}
+            content = message.get("content")
             used_model = data.get("model") or self.model
-            return LLMResult(text=text, provider=f"openai:{used_model}")
+            if not isinstance(content, str) or not content.strip():
+                # Some free router targets return empty content (e.g. reasoning-only).
+                return None, used_model, f"empty response content from {used_model}"
+            return content.strip(), used_model, None
         except Exception as exc:  # noqa: BLE001 - surface, never fabricate
-            return LLMResult(text="", provider=f"openai:{self.model}", error=str(exc)[:300])
+            return None, None, str(exc)[:300]
+
+    def generate(self, system: str, user: str) -> LLMResult:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        if "openrouter.ai" in self.base_url:
+            # OpenRouter app-attribution headers (optional, aid tracking/support).
+            headers["HTTP-Referer"] = "https://hr-copilot.onrender.com"
+            headers["X-OpenRouter-Title"] = "Enterprise HR Copilot"
+        base_payload = {
+            "model": self.model,
+            "temperature": 0.0,
+            "max_tokens": 400,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        fallbacks = [m for m in settings.llm_fallback_list if m and m != self.model]
+
+        # First attempt: primary (plus ordered fallbacks for HTTP errors).
+        payload = dict(base_payload)
+        if fallbacks:
+            # OpenRouter allows at most 3 models and tries them in order.
+            payload["models"] = ([self.model, *fallbacks])[:3]
+        text, used_model, error = self._call(payload, headers)
+        if text:
+            return LLMResult(text=text, provider=f"openai:{used_model or self.model}")
+
+        # Second attempt: pin an explicit fallback model. Some free router
+        # targets return an empty completion rather than an error, which does
+        # not trigger OpenRouter's own fallback routing.
+        if fallbacks:
+            retry_payload = dict(base_payload)
+            retry_payload["model"] = fallbacks[0]
+            remaining = ([fallbacks[0], *fallbacks[1:]])[:3]
+            if len(remaining) > 1:
+                retry_payload["models"] = remaining
+            text2, used2, error2 = self._call(retry_payload, headers)
+            if text2:
+                return LLMResult(text=text2, provider=f"openai:{used2 or fallbacks[0]}")
+            error = f"{error or 'no text'} | retry: {error2 or 'no text'}"
+
+        return LLMResult(text="", provider=f"openai:{self.model}", error=(error or "")[:600])
 
 
 class OllamaLLM(LLMClient):
