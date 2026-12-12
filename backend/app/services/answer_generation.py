@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from ..core.config import settings
 from ..models import User
 from .citations import CitationValidation, validate_citations
 from .hybrid_search import Evidence
@@ -235,23 +236,58 @@ def _assemble_with_llm(
     instruction += "If the passages do not answer the question, say so. Do not use outside knowledge."
 
     result = llm.generate(SYSTEM_PROMPT, instruction)
-    if result.error or not result.text:
-        return AnswerResult(
-            text="",
-            provider=result.provider,
-            warnings=[f"LLM call failed ({result.error or 'empty response'}); using deterministic extractive fallback."],
-        )
+    warnings: list[str] = []
+    provider = result.provider
+    text = ""
+    validation: CitationValidation | None = None
 
-    validation = validate_citations(result.text, evidence)
-    if not validation.internal_ids or validation.invalid_ids or validation.precision < 0.34:
+    def acceptable(candidate: str) -> CitationValidation | None:
+        v = validate_citations(candidate, evidence)
+        if v.internal_ids and not v.invalid_ids and v.precision >= 0.34:
+            return v
+        return None
+
+    if result.error or not result.text:
+        warnings.append(
+            f"LLM call failed ({result.error or 'empty response'}); trying fallback model."
+        )
+    else:
+        validation = acceptable(result.text)
+        if validation is not None:
+            text = result.text
+        else:
+            v = validate_citations(result.text, evidence)
+            warnings.append(
+                "LLM output failed citation validation "
+                f"(invalid={v.invalid_ids}, precision={v.precision:.2f}); trying fallback model."
+            )
+
+    if not text:
+        # Retry on other models: weak free models sometimes ignore the strict
+        # [n] citation format even when the content is grounded.
+        for candidate in [m for m in settings.llm_fallback_list if m][:2]:
+            retry = llm.generate(SYSTEM_PROMPT, instruction, model_override=candidate)
+            provider = retry.provider
+            if retry.error or not retry.text:
+                warnings.append(
+                    f"LLM retry with {candidate} failed ({retry.error or 'empty response'})."
+                )
+                continue
+            validation = acceptable(retry.text)
+            if validation is not None:
+                text = retry.text
+                break
+            v = validate_citations(retry.text, evidence)
+            warnings.append(
+                f"LLM retry with {candidate} failed citation validation "
+                f"(invalid={v.invalid_ids}, precision={v.precision:.2f})."
+            )
+
+    if not text or validation is None:
         return AnswerResult(
             text="",
-            provider=result.provider,
-            warnings=[
-                "LLM output failed citation validation "
-                f"(invalid={validation.invalid_ids}, precision={validation.precision:.2f}); "
-                "using deterministic extractive fallback."
-            ],
+            provider=provider,
+            warnings=[*warnings, "Using deterministic extractive fallback."],
         )
 
     citation_map: dict[int, dict] = {}

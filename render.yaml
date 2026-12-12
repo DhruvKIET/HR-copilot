@@ -20,7 +20,7 @@ services:
       - key: LLM_MODEL
         value: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
       - key: LLM_FALLBACK_MODELS
-        value: nvidia/nemotron-3.5-super-vl:free,openrouter/free
+        value: recursive/flint-v1.1:free,nvidia/nemotron-3.5-super-vl:free
       - key: OPENAI_BASE_URL
         value: https://openrouter.ai/api/v1
       - key: LLM_TIMEOUT_SECONDS
