@@ -16,7 +16,12 @@ from ..schemas import (
     TraceEventOut,
     WebCitationOut,
 )
-from .answer_generation import AnswerResult, build_internal_answer, build_web_answer
+from .answer_generation import (
+    AnswerResult,
+    build_generic_answer,
+    build_internal_answer,
+    build_web_answer,
+)
 from .decision import Decision, decide, web_is_suitable
 from .escalation import create_escalation
 from .hybrid_search import RetrievalOutcome, retrieve
@@ -198,7 +203,33 @@ def answer_question(
             },
         )
 
-        if understanding.needs_clarification:
+        if understanding.is_generic:
+            suff = _empty_suff(threshold, "Generic/small-talk message; retrieval not required.")
+            decision = decide(
+                suff,
+                understanding,
+                web_configured=False,
+                attempt=0,
+                min_coverage=runtime.min_coverage_for_answer,
+            )
+            status = decision.status
+            t0 = time.perf_counter()
+            answer = build_generic_answer(question, user)
+            builder.timings["answer_ms"] = _ms(t0)
+            builder.event("decision", "generic", decision.reason)
+            answer_provider = answer.provider
+            builder.event(
+                "answer_generation",
+                "ok" if answer.text else "empty",
+                f"Generated conversational reply via {answer.provider}.",
+                builder.timings["answer_ms"],
+                {"provider": answer.provider},
+            )
+            for warning in answer.warnings:
+                if warning not in warnings:
+                    warnings.append(warning)
+
+        elif understanding.needs_clarification:
             suff = _empty_suff(threshold, "Clarification requested before retrieval.")
             decision = decide(
                 suff,

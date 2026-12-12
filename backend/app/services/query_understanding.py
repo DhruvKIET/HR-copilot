@@ -166,6 +166,27 @@ REGION_HINTS: dict[str, list[str]] = {
 
 COUNT_TERMS = {"how many", "how much", "number of", "entitled", "entitlement", "limit", "days", "amount"}
 
+# Whole-message small talk (greetings, thanks, capability questions). Detected on
+# the cleaned message so a real policy question that merely starts with "hi"
+# still goes through retrieval.
+SMALLTALK_MESSAGES: frozenset[str] = frozenset(
+    {
+        "hello", "hi", "hey", "hiya", "yo", "greetings", "namaste",
+        "hello there", "hi there", "hey there",
+        "good morning", "good afternoon", "good evening", "good day",
+        "thanks", "thank you", "thanks a lot", "thank you so much", "thx", "ty", "cheers",
+        "bye", "goodbye", "bye bye", "see you", "see ya",
+        "help", "help me", "who are you", "what can you do", "what do you do",
+        "how are you", "how are you doing", "how is it going", "hows it going",
+    }
+)
+
+
+def _is_smalltalk(text: str) -> bool:
+    cleaned = re.sub(r"[^a-z0-9'\s]", " ", text)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned in SMALLTALK_MESSAGES
+
 TOPIC_SYNONYMS: dict[str, list[str]] = {
     "leave": ["leave policy", "annual leave", "sick leave", "parental leave", "paternity leave", "entitlement"],
     "benefits": ["benefits", "insurance coverage", "eligibility", "wellness"],
@@ -207,6 +228,7 @@ class QueryUnderstanding:
     region_mismatch: bool = False
     sensitive: bool = False
     sensitive_category: str | None = None
+    is_generic: bool = False
     needs_clarification: bool = False
     clarification_question: str | None = None
     expanded_query: str = ""
@@ -277,8 +299,12 @@ def analyze(question: str, user: User, region_override: str | None = None) -> Qu
         understanding.sensitive = True
         understanding.sensitive_category = sensitive
 
+    understanding.is_generic = _is_smalltalk(normalized)
+
     tokens = content_tokens(normalized)
-    if len(tokens) < 2:
+    if understanding.is_generic:
+        pass
+    elif len(tokens) < 2:
         understanding.needs_clarification = True
         understanding.clarification_question = (
             "Could you share a bit more detail — for example the topic (leave, benefits, expenses, "

@@ -44,6 +44,13 @@ def decide(
 ) -> Decision:
     suitable = web_is_suitable(understanding)
 
+    if understanding.is_generic:
+        return Decision(
+            action="answer_generic",
+            status="answered_generic",
+            reason="Generic or conversational message handled by the assistant without retrieval.",
+        )
+
     if understanding.needs_clarification:
         return Decision(
             action="clarify",

@@ -331,6 +331,7 @@ export const statusLabel: Record<string, string> = {
   answered_internal: "Answered",
   answered_partial: "Partial answer",
   answered_web: "Web-assisted",
+  answered_generic: "Assistant",
   needs_hr_review: "HR review",
   insufficient_evidence: "Insufficient evidence",
   error: "Error",
@@ -344,6 +345,8 @@ export function statusTone(status: string): "green" | "amber" | "teal" | "violet
       return "amber";
     case "answered_web":
       return "teal";
+    case "answered_generic":
+      return "green";
     case "needs_hr_review":
       return "violet";
     case "insufficient_evidence":
