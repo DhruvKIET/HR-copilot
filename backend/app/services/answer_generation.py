@@ -263,9 +263,11 @@ def _assemble_with_llm(
             )
 
     if not text:
+        # Account-level free daily cap affects every model; do not burn retries.
+        at_daily_cap = bool(result.error and "free-models-per-day" in result.error)
         # Retry on other models: weak free models sometimes ignore the strict
         # [n] citation format even when the content is grounded.
-        for candidate in [m for m in settings.llm_fallback_list if m][:2]:
+        for candidate in ([] if at_daily_cap else [m for m in settings.llm_fallback_list if m][:2]):
             retry = llm.generate(SYSTEM_PROMPT, instruction, model_override=candidate)
             provider = retry.provider
             if retry.error or not retry.text:

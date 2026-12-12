@@ -130,6 +130,11 @@ class OpenAICompatibleLLM(LLMClient):
         if text:
             return LLMResult(text=text, provider=f"openai:{used_model or self.model}")
 
+        # Account-level free daily cap applies to every free model, so retrying
+        # other candidates only wastes time and quota.
+        if error and "free-models-per-day" in error:
+            return LLMResult(text="", provider=f"openai:{self.model}", error=error[:600])
+
         # Second stage: some free router targets return an empty 200 completion
         # rather than an error, which does not trigger OpenRouter's own fallback
         # routing. Pin each fallback explicitly until one returns content.
