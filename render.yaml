@@ -20,7 +20,7 @@ services:
       - key: LLM_MODEL
         value: openrouter/free
       - key: LLM_FALLBACK_MODELS
-        value: google/gemma-4-31b-it:free,meta/muse-ember-1.1:free,nvidia/nemotron-3-ultra-550b-a55b:free
+        value: meta/muse-ember-1.1:free,nvidia/nemotron-3-ultra-550b-a55b:free
       - key: OPENAI_BASE_URL
         value: https://openrouter.ai/api/v1
       - key: LLM_TIMEOUT_SECONDS

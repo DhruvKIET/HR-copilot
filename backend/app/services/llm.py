@@ -73,8 +73,8 @@ class OpenAICompatibleLLM(LLMClient):
         if fallbacks:
             # OpenRouter (and compatible routers) try these in priority order on
             # rate-limit / provider errors, keeping the request free when all
-            # entries are :free variants.
-            payload["models"] = [self.model, *fallbacks]
+            # entries are :free variants. OpenRouter allows at most 3 models.
+            payload["models"] = ([self.model, *fallbacks])[:3]
         try:
             response = httpx.post(
                 f"{self.base_url}/chat/completions",
