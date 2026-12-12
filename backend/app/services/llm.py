@@ -52,10 +52,18 @@ class OpenAICompatibleLLM(LLMClient):
         self.model = model
 
     def generate(self, system: str, user: str) -> LLMResult:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        if "openrouter.ai" in self.base_url:
+            # OpenRouter app-attribution headers (optional, aid tracking/support).
+            headers["HTTP-Referer"] = "https://hr-copilot.onrender.com"
+            headers["X-OpenRouter-Title"] = "Enterprise HR Copilot"
         try:
             response = httpx.post(
                 f"{self.base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
+                headers=headers,
                 json={
                     "model": self.model,
                     "temperature": 0.0,
@@ -67,9 +75,31 @@ class OpenAICompatibleLLM(LLMClient):
                 },
                 timeout=settings.llm_timeout_seconds,
             )
-            response.raise_for_status()
-            text = response.json()["choices"][0]["message"]["content"].strip()
-            return LLMResult(text=text, provider=f"openai:{self.model}")
+            provider = f"openai:{self.model}"
+            # Surface the provider's real error body instead of discarding it.
+            if response.status_code >= 400:
+                snippet = " ".join(response.text.split())[:400]
+                hints = []
+                retry_after = response.headers.get("retry-after")
+                remaining = response.headers.get("x-ratelimit-remaining")
+                reset = response.headers.get("x-ratelimit-reset")
+                if retry_after:
+                    hints.append(f"retry-after={retry_after}")
+                if remaining is not None:
+                    hints.append(f"ratelimit-remaining={remaining}")
+                if reset is not None:
+                    hints.append(f"ratelimit-reset={reset}")
+                suffix = f" [{', '.join(hints)}]" if hints else ""
+                return LLMResult(
+                    text="",
+                    provider=provider,
+                    error=f"HTTP {response.status_code}: {snippet}{suffix}",
+                )
+            data = response.json()
+            if "choices" not in data and "error" in data:
+                return LLMResult(text="", provider=provider, error=str(data["error"])[:400])
+            text = data["choices"][0]["message"]["content"].strip()
+            return LLMResult(text=text, provider=provider)
         except Exception as exc:  # noqa: BLE001 - surface, never fabricate
             return LLMResult(text="", provider=f"openai:{self.model}", error=str(exc)[:300])
 
