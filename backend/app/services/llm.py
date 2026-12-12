@@ -60,19 +60,26 @@ class OpenAICompatibleLLM(LLMClient):
             # OpenRouter app-attribution headers (optional, aid tracking/support).
             headers["HTTP-Referer"] = "https://hr-copilot.onrender.com"
             headers["X-OpenRouter-Title"] = "Enterprise HR Copilot"
+        payload = {
+            "model": self.model,
+            "temperature": 0.0,
+            "max_tokens": 400,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+        }
+        fallbacks = [m for m in settings.llm_fallback_list if m and m != self.model]
+        if fallbacks:
+            # OpenRouter (and compatible routers) try these in priority order on
+            # rate-limit / provider errors, keeping the request free when all
+            # entries are :free variants.
+            payload["models"] = [self.model, *fallbacks]
         try:
             response = httpx.post(
                 f"{self.base_url}/chat/completions",
                 headers=headers,
-                json={
-                    "model": self.model,
-                    "temperature": 0.0,
-                    "max_tokens": 400,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
-                },
+                json=payload,
                 timeout=settings.llm_timeout_seconds,
             )
             provider = f"openai:{self.model}"
@@ -99,7 +106,8 @@ class OpenAICompatibleLLM(LLMClient):
             if "choices" not in data and "error" in data:
                 return LLMResult(text="", provider=provider, error=str(data["error"])[:400])
             text = data["choices"][0]["message"]["content"].strip()
-            return LLMResult(text=text, provider=provider)
+            used_model = data.get("model") or self.model
+            return LLMResult(text=text, provider=f"openai:{used_model}")
         except Exception as exc:  # noqa: BLE001 - surface, never fabricate
             return LLMResult(text="", provider=f"openai:{self.model}", error=str(exc)[:300])
 

@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     # LLM provider: demo | openai | ollama
     llm_provider: str = "demo"
     llm_model: str = "gpt-4o-mini"
+    llm_fallback_models: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str | None = None
     ollama_base_url: str = "http://localhost:11434"
@@ -80,6 +81,10 @@ class Settings(BaseSettings):
     @property
     def web_domain_list(self) -> list[str]:
         return [d.strip().lower() for d in self.web_allowed_domains.split(",") if d.strip()]
+
+    @property
+    def llm_fallback_list(self) -> list[str]:
+        return [m.strip() for m in self.llm_fallback_models.split(",") if m.strip()]
 
     @property
     def embedding_model_name(self) -> str:
