@@ -37,6 +37,8 @@ class Settings(BaseSettings):
 
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     demo_default_user_id: str = "u-1001"
+    policy_region: str = "IN"
+    policy_region_name: str = "India"
 
     # Retrieval / agent tuning
     sufficiency_threshold: float = 0.40

@@ -155,5 +155,5 @@ def test_settings_validation(client):
 def test_source_note_never_claims_real_policy(client):
     docs = client.get("/api/documents", headers=HR).json()
     synthetic = [doc for doc in docs if doc["is_synthetic"]]
-    assert len(synthetic) == 10
+    assert len(synthetic) == 9
     assert all("Synthetic demo content" in doc["source_note"] for doc in synthetic)

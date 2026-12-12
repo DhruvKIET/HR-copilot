@@ -64,22 +64,22 @@ def allowed_roles(role: str) -> list[str]:
     return [name for name, rank in ROLE_ORDER.items() if rank <= level]
 
 
-def accessible_documents_clause(user: User):
+def accessible_documents_clause(user: User, policy_region: str = "IN"):
     """RBAC + region scope, applied *before* any evidence reaches the LLM."""
     roles = allowed_roles(user.role)
     return and_(
         Document.status == "active",
         Document.access_role.in_(roles),
-        or_(Document.region == user.region, Document.region == "GLOBAL"),
+        or_(Document.region == policy_region, Document.region == "GLOBAL"),
         or_(Document.effective_date.is_(None), Document.effective_date <= date.today()),
     )
 
 
-def _load_authorized_rows(db: Session, user: User) -> list[tuple[Chunk, Document]]:
+def _load_authorized_rows(db: Session, user: User, policy_region: str = "IN") -> list[tuple[Chunk, Document]]:
     stmt = (
         select(Chunk, Document)
         .join(Document, Chunk.document_id == Document.id)
-        .where(accessible_documents_clause(user))
+        .where(accessible_documents_clause(user, policy_region))
     )
     return list(db.execute(stmt).all())
 
@@ -98,13 +98,14 @@ def retrieve(
     query: str,
     top_k: int = 7,
     exclude_chunk_ids: set[str] | None = None,
+    policy_region: str = "IN",
 ) -> RetrievalOutcome:
     """Hybrid retrieval: BM25 + dense vectors, fused with Reciprocal Rank Fusion."""
     timings: dict[str, int] = {}
     exclude_chunk_ids = exclude_chunk_ids or set()
 
     t0 = time.perf_counter()
-    rows = _load_authorized_rows(db, user)
+    rows = _load_authorized_rows(db, user, policy_region)
     filtered_injection = 0
     usable: list[tuple[Chunk, Document]] = []
     for chunk, document in rows:
@@ -199,7 +200,7 @@ def retrieve(
         coverage = _term_coverage(text_keys, query_weights)
 
         # Regional policies outrank the global framework for regional questions.
-        applicability = 1.18 if document.region == user.region else 1.0
+        applicability = 1.18 if document.region == policy_region else 1.0
         fused = rrf * applicability + 0.02 * coverage
 
         scored.append(

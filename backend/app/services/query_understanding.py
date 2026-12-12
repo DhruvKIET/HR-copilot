@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from ..core.config import settings
 from ..models import User
 from .text_utils import content_tokens, normalize_text
 
@@ -140,6 +141,7 @@ REGION_HINTS: dict[str, list[str]] = {
         "kolkata",
     ],
     "US": [
+        "us",
         "united states",
         "usa",
         "u.s.",
@@ -162,6 +164,7 @@ REGION_HINTS: dict[str, list[str]] = {
     "AE": ["united arab emirates", "uae", "dubai", "abu dhabi"],
     "BR": ["brazil", "sao paulo"],
     "ZA": ["south africa", "johannesburg"],
+    "PH": ["philippines", "philippine", "manila", "filipino"],
 }
 
 COUNT_TERMS = {"how many", "how much", "number of", "entitled", "entitlement", "limit", "days", "amount"}
@@ -260,7 +263,7 @@ LOCATION_TOKENS: frozenset[str] = frozenset(
     usa united states new york california texas seattle francisco boston chicago singapore
     kingdom london england scotland germany berlin munich frankfurt france paris netherlands
     amsterdam canada toronto vancouver australia sydney melbourne japan tokyo emirates uae dubai
-    abu dhabi brazil paulo south africa johannesburg""".split()
+    abu dhabi brazil paulo south africa johannesburg philippines philippine manila filipino""".split()
 )
 
 
@@ -314,6 +317,14 @@ def _detect_region(text: str) -> str | None:
     return None
 
 
+def _detect_regions(text: str) -> set[str]:
+    return {
+        region
+        for region, hints in REGION_HINTS.items()
+        if any(_contains_phrase(text, hint) for hint in hints)
+    }
+
+
 def _detect_sensitive(text: str) -> str | None:
     for category, keywords in SENSITIVE_LEXICON:
         if any(_contains_phrase(text, keyword) for keyword in keywords):
@@ -336,10 +347,11 @@ def analyze(question: str, user: User, region_override: str | None = None) -> Qu
         intent=_classify_intent(normalized),
     )
 
+    detected_regions = _detect_regions(normalized)
     detected = _detect_region(normalized)
     understanding.detected_region = detected
-    effective_region = region_override or user.region
-    if detected and detected != effective_region:
+    effective_region = settings.policy_region
+    if detected_regions and any(region != effective_region for region in detected_regions):
         understanding.region_mismatch = True
         understanding.notes.append(
             f"Question references {detected} but this session is scoped to {effective_region}."

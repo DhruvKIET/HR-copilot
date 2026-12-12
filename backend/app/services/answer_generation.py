@@ -364,6 +364,7 @@ Rules:
 3. Be explicit that this is external information, not company policy.
 4. Do not invent policy details, numbers, dates, or eligibility.
 5. Be concise (max ~100 words). Do not expose your reasoning or chain-of-thought.
+6. Answer only for the configured policy region: India. Reject or omit information for other countries.
 """
 
 

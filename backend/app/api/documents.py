@@ -7,6 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.config import settings
+
+from ..core.config import settings
 from ..db import get_db
 from ..models import Document, User
 from ..schemas import DocumentOut, DocumentUpdate
@@ -23,20 +25,25 @@ from ..services.settings_store import get_runtime
 
 router = APIRouter(tags=["documents"])
 
-VALID_REGIONS = {"IN", "US", "SG", "UK", "GLOBAL"}
+VALID_REGIONS = {settings.policy_region, "GLOBAL"}
 VALID_ROLES = {"employee", "manager", "hr_admin"}
 
 
 def _visible_documents(db: Session, user: User) -> list[Document]:
     if user.role == "hr_admin":
-        return list(db.execute(select(Document).order_by(Document.created_at.desc())).scalars())
+        query = (
+            select(Document)
+            .where(Document.region.in_(VALID_REGIONS))
+            .order_by(Document.created_at.desc())
+        )
+        return list(db.execute(query).scalars())
     roles = allowed_roles(user.role)
     query = (
         select(Document)
         .where(
             Document.status == "active",
             Document.access_role.in_(roles),
-            Document.region.in_([user.region, "GLOBAL"]),
+            Document.region.in_([settings.policy_region, "GLOBAL"]),
         )
         .order_by(Document.created_at.desc())
     )
@@ -116,6 +123,10 @@ def reindex(
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
+    if document.region not in VALID_REGIONS:
+        raise HTTPException(status_code=403, detail="Document is outside the configured policy region.")
+    if document.region not in VALID_REGIONS:
+        raise HTTPException(status_code=403, detail="Document is outside the configured policy region.")
     runtime = get_runtime(db)
     try:
         reindex_document(db, document, pii_redaction=runtime.pii_redaction_enabled)
@@ -144,6 +155,11 @@ def update_document(
     if payload.effective_date is not None:
         document.effective_date = payload.effective_date
     if payload.region is not None:
+        if payload.region not in VALID_REGIONS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"region must be one of {sorted(VALID_REGIONS)}",
+            )
         document.region = payload.region
     if payload.access_role is not None:
         document.access_role = payload.access_role
@@ -162,5 +178,7 @@ def remove_document(
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
+    if document.region not in VALID_REGIONS:
+        raise HTTPException(status_code=403, detail="Document is outside the configured policy region.")
     delete_document(db, document)
     return {"ok": True, "id": document_id}

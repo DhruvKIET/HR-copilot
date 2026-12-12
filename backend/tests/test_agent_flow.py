@@ -36,7 +36,8 @@ def test_documents_respect_role_and_region(client):
     assert "US Leave and Time Off Policy" not in titles  # region isolation
 
     admin_docs = client.get("/api/documents", headers=HR).json()
-    assert len(admin_docs) == 10
+    assert len(admin_docs) == 9
+    assert all(doc["region"] in {"IN", "GLOBAL"} for doc in admin_docs)
 
 
 def test_sufficient_internal_answer_with_citation(client):
@@ -88,6 +89,14 @@ def test_employee_cannot_change_settings(client):
     assert response.status_code == 403
 
 
+def test_mixed_country_question_escalates(client):
+    body = ask(client, EMPLOYEE, "Compare US leave policy with India leave policy.")
+    assert body["status"] == "needs_hr_review"
+    escalations = client.get("/api/escalations", headers=HR).json()
+    match = [item for item in escalations if item["trace_id"] == body["trace_id"]]
+    assert match and match[0]["category"] == "region_scope"
+
+
 def test_regional_precedence_and_isolation(client):
     india = ask(client, EMPLOYEE, "How many annual leave days do I get in India?")
     assert india["status"] == "answered_internal"
@@ -96,18 +105,17 @@ def test_regional_precedence_and_isolation(client):
 
     us = ask(client, US_EMPLOYEE, "How many annual leave days do I get?")
     assert us["status"] == "answered_internal"
-    assert "15 days" in us["answer"]
+    assert "24 working days" in us["answer"]
     titles = {c["title"] for c in us["citations"]}
-    assert "US Leave and Time Off Policy" in titles
-    assert "India HR Handbook" not in titles
+    assert "India HR Handbook" in titles
+    assert "US Leave and Time Off Policy" not in titles
 
-    # Singapore has no regional document, so the global framework applies. The
-    # India and US regional policies must never leak into this answer.
+    # All sessions are application-wide India scoped.
     singapore = ask(client, SG_EMPLOYEE, "How many paternity leave days do I get?")
     assert singapore["status"] == "answered_internal"
-    assert "5 working days" in singapore["answer"]
+    assert "10 working days" in singapore["answer"]
     sg_titles = {c["title"] for c in singapore["citations"]}
-    assert sg_titles == {"Global Leave Framework"}
+    assert sg_titles == {"India HR Handbook"}
 
 
 def test_rbac_hides_manager_only_policy(client):

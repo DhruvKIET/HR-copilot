@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from ..core.config import settings
 from ..models import Trace, User
 from ..schemas import (
     ChatResponse,
@@ -191,7 +192,7 @@ def answer_question(
         builder.event(
             "query_understanding",
             "ok",
-            f"Topic={understanding.topic}, intent={understanding.intent}, region={user.region}",
+            f"Topic={understanding.topic}, intent={understanding.intent}, region={settings.policy_region}",
             builder.timings["understanding_ms"],
             {
                 "topic": understanding.topic,
@@ -244,7 +245,13 @@ def answer_question(
         else:
             # ------------------------------------------------------------ stage 2
             t0 = time.perf_counter()
-            retrieval = retrieve(db, user, understanding.expanded_query or understanding.normalized, top_k=7)
+            retrieval = retrieve(
+                db,
+                user,
+                understanding.expanded_query or understanding.normalized,
+                top_k=7,
+                policy_region=settings.policy_region,
+            )
             retrieval_attempts += 1
             builder.timings["retrieval_ms"] = _ms(t0)
             builder.event(
@@ -258,7 +265,7 @@ def answer_question(
                     "candidate_count": retrieval.candidate_count,
                     "selected_chunk_ids": [e.chunk_id for e in retrieval.evidence],
                     "filtered_injection": retrieval.filtered_injection,
-                    "scope": {"role": user.role, "region": user.region},
+                    "scope": {"role": user.role, "region": settings.policy_region},
                 },
             )
             if retrieval.filtered_injection:
@@ -310,7 +317,11 @@ def answer_question(
                 re_retrieval = True
                 t0 = time.perf_counter()
                 retrieval = retrieve(
-                    db, user, understanding.expanded_query or understanding.normalized, top_k=10
+                    db,
+                    user,
+                    understanding.expanded_query or understanding.normalized,
+                    top_k=10,
+                    policy_region=settings.policy_region,
                 )
                 retrieval_attempts += 1
                 suff = evaluate(retrieval, understanding, user, threshold)
@@ -360,9 +371,26 @@ def answer_question(
             # ------------------------------------------------------------ stage 5
             if decision.action == "web_fallback":
                 t0 = time.perf_counter()
+                scoped_query = understanding.expanded_query
+                if settings.policy_region_name.lower() not in scoped_query.lower():
+                    scoped_query = f"{scoped_query} {settings.policy_region_name}"
                 results, web_status, web_error = search_web(
-                    understanding.expanded_query, runtime.web_allowed_domains
+                    scoped_query, runtime.web_allowed_domains
                 )
+                if settings.policy_region == "IN":
+                    india_results = []
+                    for result in results:
+                        haystack = f"{result.title} {result.snippet} {result.url} {result.domain}".lower()
+                        if (
+                            "india" in haystack
+                            or "indian" in haystack
+                            or result.domain.lower().endswith(".in")
+                            or ".gov.in" in result.domain.lower()
+                        ):
+                            india_results.append(result)
+                    if len(india_results) != len(results):
+                        web_error = "External results outside India were excluded."
+                    results = india_results
                 builder.timings["web_search_ms"] = _ms(t0)
                 web_used = web_status == "used"
                 builder.event(
@@ -407,11 +435,17 @@ def answer_question(
                         suff,
                         weights,
                         partial=False,
-                        user_region=user.region,
+                        user_region=settings.policy_region,
                     )
                 else:
                     # Give the partial answer better recall.
-                    partial_retrieval = retrieve(db, user, understanding.expanded_query or understanding.normalized, top_k=10)
+                    partial_retrieval = retrieve(
+                        db,
+                        user,
+                        understanding.expanded_query or understanding.normalized,
+                        top_k=10,
+                        policy_region=settings.policy_region,
+                    )
                     retrieval_attempts += 1
                     weights = partial_retrieval.term_weights
                     answer = build_internal_answer(
@@ -421,7 +455,7 @@ def answer_question(
                         suff,
                         weights,
                         partial=True,
-                        user_region=user.region,
+                        user_region=settings.policy_region,
                     )
                     retrieval = partial_retrieval
                 builder.timings["answer_ms"] = _ms(t0)
