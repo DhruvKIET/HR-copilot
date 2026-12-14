@@ -126,12 +126,9 @@ def test_registration_always_forces_employee_role(client, monkeypatch):
     assert global_region.status_code == 422
 
 
-def test_only_admin_manages_users(client):
+def test_admin_and_hr_manage_users(client):
     employee_headers = login(client, "aarav.sharma@example.com")
     assert client.get("/api/users", headers=employee_headers).status_code == 403
-
-    hr_headers = login(client, "priya.nair@example.com")
-    assert client.get("/api/users", headers=hr_headers).status_code == 403
 
     ceo_headers = login(client, "rohan.mehta@example.com")
     assert client.get("/api/users", headers=ceo_headers).status_code == 403
@@ -153,6 +150,45 @@ def test_only_admin_manages_users(client):
     )
     assert created.status_code == 201
     assert created.json()["role"] == "admin"
+
+
+def test_hr_can_add_employee_but_not_privileged_users(client):
+    hr_headers = login(client, "priya.nair@example.com")
+
+    listed = client.get("/api/users", headers=hr_headers)
+    assert listed.status_code == 200
+    assert listed.json()
+    assert all(row["role"] == "employee" for row in listed.json())
+
+    created = client.post(
+        "/api/users",
+        headers=hr_headers,
+        json={
+            "name": "New Employee",
+            "email": _email("hr.created"),
+            "password": "Secret123!",
+            "role": "employee",
+            "region": "IN",
+            "department": "Engineering",
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["role"] == "employee"
+
+    denied = client.post(
+        "/api/users",
+        headers=hr_headers,
+        json={
+            "name": "New Admin",
+            "email": _email("hr.admin"),
+            "password": "Secret123!",
+            "role": "admin",
+            "region": "IN",
+            "department": "Engineering",
+        },
+    )
+    assert denied.status_code == 403
+    assert client.patch("/api/users/u-1001", headers=hr_headers, json={"role": "admin"}).status_code == 403
 
 
 def test_last_active_admin_is_protected(client):
@@ -208,12 +244,14 @@ def test_ceo_is_aggregate_only(client):
     assert "traces" not in body and "escalations" not in body
 
 
-def test_hr_sees_documents_but_not_user_administration(client):
+def test_hr_sees_documents_and_employee_directory(client):
     hr_headers = login(client, "priya.nair@example.com")
     docs = client.get("/api/documents", headers=hr_headers)
     assert docs.status_code == 200
     assert any(doc["is_synthetic"] for doc in docs.json())
-    assert client.get("/api/users", headers=hr_headers).status_code == 403
+    people = client.get("/api/users", headers=hr_headers)
+    assert people.status_code == 200
+    assert all(person["role"] == "employee" for person in people.json())
 
 
 def test_demo_identity_header_can_be_disabled(client, monkeypatch):

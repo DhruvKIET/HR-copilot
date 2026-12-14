@@ -9,6 +9,7 @@ import { EscalationsPage } from "./pages/EscalationsPage";
 import { ExecutivePage } from "./pages/ExecutivePage";
 import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { TeamPage } from "./pages/TeamPage";
 import { TracesPage } from "./pages/TracesPage";
 import { AuthProvider, ToastProvider, useAuth } from "./state";
 
@@ -104,6 +105,14 @@ function AppRoutes() {
             element={
               <RequireRole roles={["admin"]}>
                 <SettingsPage />
+              </RequireRole>
+            }
+          />
+          <Route
+            path="team"
+            element={
+              <RequireRole roles={["admin", "hr_admin"]}>
+                <TeamPage />
               </RequireRole>
             }
           />

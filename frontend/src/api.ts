@@ -70,6 +70,16 @@ export interface RegisterPayload {
   invite_code?: string;
 }
 
+export interface UserCreatePayload {
+  name: string;
+  email: string;
+  password: string;
+  role: Role;
+  region: Region;
+  department: string;
+  tenure_months?: number;
+}
+
 export interface Citation {
   id: number;
   chunk_id: string;
@@ -421,6 +431,11 @@ export const api = {
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
   users: () => request<User[]>("/api/users"),
+  createUser: (payload: UserCreatePayload) =>
+    request<User>("/api/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   audit: (limit = 100) => request<AuditEvent[]>(`/api/audit?limit=${limit}`),
 
   chat: (question: string, conversationId?: string | null) =>

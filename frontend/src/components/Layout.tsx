@@ -11,6 +11,7 @@ import {
   SettingsIcon,
   ShieldIcon,
   TraceIcon,
+  UsersIcon,
 } from "./Icons";
 
 const NAV = [
@@ -18,6 +19,7 @@ const NAV = [
   { to: "/documents", label: "Documents", icon: DocsIcon, title: "Knowledge base", roles: ["employee", "admin", "hr_admin"] },
   { to: "/traces", label: "Traces", icon: TraceIcon, title: "Execution traces", roles: ["admin", "hr_admin"] },
   { to: "/escalations", label: "Escalations", icon: InboxIcon, title: "HR review queue", roles: ["hr_admin"] },
+  { to: "/team", label: "Team", icon: UsersIcon, title: "Team accounts", roles: ["admin", "hr_admin"] },
   { to: "/executive", label: "Executive", icon: ShieldIcon, title: "Executive summary", roles: ["ceo"] },
   { to: "/settings", label: "Settings", icon: SettingsIcon, title: "Agent settings", roles: ["admin"] },
 ];

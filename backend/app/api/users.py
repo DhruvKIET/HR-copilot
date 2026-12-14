@@ -25,19 +25,28 @@ def _active_admin_count(db: Session, excluding: str | None = None) -> int:
 
 @router.get("/users", response_model=list[UserOut])
 def list_users(
-    user: User = Depends(require_permission("users.manage")),
+    user: User = Depends(require_permission("users.view")),
     db: Session = Depends(get_db),
 ) -> list[UserOut]:
-    rows = db.execute(select(User).order_by(User.created_at, User.id)).scalars()
+    query = select(User).order_by(User.created_at, User.id)
+    # HR can see the employee directory but not privileged accounts.
+    if user.role == "hr_admin":
+        query = query.where(User.role == "employee")
+    rows = db.execute(query).scalars()
     return [UserOut.model_validate(row) for row in rows]
 
 
 @router.post("/users", response_model=UserOut, status_code=201)
 def create_user(
     payload: UserCreate,
-    actor: User = Depends(require_permission("users.manage")),
+    actor: User = Depends(require_permission("users.create")),
     db: Session = Depends(get_db),
 ) -> UserOut:
+    if actor.role == "hr_admin" and payload.role != "employee":
+        raise HTTPException(
+            status_code=403,
+            detail="HR Admins can only add Employee accounts.",
+        )
     email = normalize_email(payload.email)
     if db.execute(select(User).where(User.email == email)).scalar_one_or_none():
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
