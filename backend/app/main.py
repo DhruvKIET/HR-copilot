@@ -5,14 +5,28 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .api import auth, chat, documents, escalations, health, settings as settings_api, traces, users
+from .api import (
+    audit,
+    auth,
+    chat,
+    conversations,
+    documents,
+    escalations,
+    executive,
+    health,
+    settings as settings_api,
+    traces,
+    users,
+)
 from .core.config import settings
 from .db import SessionLocal, init_db
+from .services.bootstrap import ensure_bootstrap_users
 from .services.seed import seed_demo_data
 
 logging.basicConfig(
@@ -32,6 +46,13 @@ async def lifespan(app: FastAPI):
             logger.info("Demo seed summary: %s", summary)
         finally:
             db.close()
+    db = SessionLocal()
+    try:
+        created = ensure_bootstrap_users(db)
+        if created:
+            logger.info("Bootstrap created %d privileged account(s).", len(created))
+    finally:
+        db.close()
     logger.info(
         "%s v%s started (llm=%s, embeddings=%s, web=%s)",
         settings.app_name,
@@ -56,7 +77,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -65,13 +86,35 @@ for router in (
     health.router,
     auth.router,
     users.router,
+    audit.router,
     chat.router,
+    conversations.router,
     traces.router,
     documents.router,
     escalations.router,
     settings_api.router,
+    executive.router,
 ):
     app.include_router(router, prefix="/api")
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc):  # noqa: ANN001
+    """Return 422 without echoing submitted values (which may contain secrets)."""
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "The request was invalid. Check the fields and try again."},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request, exc):  # noqa: ANN001
+    """Never leak stack traces, SQL, prompts or credentials to the client."""
+    logger.error("Unhandled API error on %s (%s)", request.url.path, type(exc).__name__)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected error occurred. Please try again."},
+    )
 
 DIST = Path(settings.frontend_dist)
 if (DIST / "assets").exists():

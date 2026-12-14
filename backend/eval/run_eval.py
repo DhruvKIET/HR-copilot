@@ -35,6 +35,8 @@ os.environ["LLM_PROVIDER"] = "demo"
 os.environ["EMBEDDING_PROVIDER"] = "local"
 os.environ["WEB_SEARCH_PROVIDER"] = "none"
 os.environ["LOG_LEVEL"] = "WARNING"
+# The evaluation harness runs the labelled demo identity path only.
+os.environ["ALLOW_DEMO_IDENTITY_HEADER"] = "true"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -149,7 +151,7 @@ def run_scenarios(client: TestClient) -> list[ScenarioResult]:
     )
 
     # 3. Below-threshold guardrail -> even good evidence is blocked.
-    client.patch("/api/settings", headers=HR, json={"sufficiency_threshold": 0.99})
+    client.patch("/api/settings", headers=MANAGER, json={"sufficiency_threshold": 0.99})
     try:
         body = ask(client, EMPLOYEE, "How many paternity leave days am I entitled to?")
         results.append(
@@ -169,7 +171,7 @@ def run_scenarios(client: TestClient) -> list[ScenarioResult]:
             )
         )
     finally:
-        client.patch("/api/settings", headers=HR, json={"sufficiency_threshold": 0.40})
+        client.patch("/api/settings", headers=MANAGER, json={"sufficiency_threshold": 0.40})
 
     # 4. Regional precedence -> India handbook overrides global minimums.
     india = ask(client, EMPLOYEE, "How many annual leave days do I get in India?")

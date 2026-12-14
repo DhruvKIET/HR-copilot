@@ -1,13 +1,24 @@
 from __future__ import annotations
 
-from fastapi import Depends, Header, HTTPException, status
-from sqlalchemy import select
+import hmac
+
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from ..core.config import settings
 from ..db import get_db
 from ..models import AuthSession, User, utcnow
 from .auth import hash_token
+from .rbac import can_view_trace, has_permission
+
+__all__ = [
+    "get_current_user",
+    "require_roles",
+    "require_permission",
+    "can_view_trace",
+]
+
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 def _bearer_token(authorization: str | None) -> str | None:
@@ -19,18 +30,46 @@ def _bearer_token(authorization: str | None) -> str | None:
     return token.strip()
 
 
+def _enforce_csrf(request: Request) -> None:
+    """Double-submit CSRF check for cookie-authenticated state changes."""
+    if request.method.upper() not in _UNSAFE_METHODS:
+        return
+    cookie = request.cookies.get(settings.csrf_cookie_name, "")
+    header = request.headers.get(settings.csrf_header_name, "")
+    if not cookie or not header or not hmac.compare_digest(cookie, header):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Security check failed. Refresh the page and try again.",
+        )
+
+
+def _session_token(request: Request, authorization: str | None) -> tuple[str | None, bool]:
+    """Return (token, came_from_cookie). Bearer takes precedence."""
+    bearer = _bearer_token(authorization)
+    if bearer:
+        return bearer, False
+    cookie = request.cookies.get(settings.session_cookie_name)
+    if cookie:
+        return cookie, True
+    return None, False
+
+
 def get_current_user(
+    request: Request,
     authorization: str | None = Header(default=None, alias="Authorization"),
     x_employee_id: str | None = Header(default=None, alias="X-Employee-Id"),
     db: Session = Depends(get_db),
 ) -> User:
-    """Resolve the authenticated user from an opaque bearer session.
+    """Resolve the authenticated user from an opaque server-side session.
 
-    ``X-Employee-Id`` is an explicit, opt-in test/demo fallback. It is disabled
-    by default and must never be enabled on a public deployment.
+    Browser sessions use an HttpOnly cookie. API clients may use a bearer token
+    returned by login. ``X-Employee-Id`` is an explicit, opt-in test/demo
+    fallback and is disabled by default.
     """
-    token = _bearer_token(authorization)
+    token, from_cookie = _session_token(request, authorization)
     if token:
+        if from_cookie:
+            _enforce_csrf(request)
         session = db.get(AuthSession, hash_token(token))
         if session is None or session.expires_at < utcnow():
             raise HTTPException(
@@ -69,22 +108,20 @@ def require_roles(*roles: str):
         if user.role not in roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"This action requires one of: {', '.join(roles)}.",
+                detail="You do not have permission to perform this action.",
             )
         return user
 
     return dependency
 
 
-def can_view_trace(user: User, trace) -> bool:
-    if user.role in {"hr_admin", "ceo"}:
-        return True
-    if trace.user_id == user.id:
-        return True
-    if user.role == "admin" and trace.user_region == user.region and trace.department == user.department:
-        return True
-    return False
+def require_permission(permission: str):
+    def dependency(user: User = Depends(get_current_user)) -> User:
+        if not has_permission(user, permission):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permission to perform this action.",
+            )
+        return user
 
-
-def get_demo_users(db: Session) -> list[User]:
-    return list(db.execute(select(User).order_by(User.id)).scalars())
+    return dependency

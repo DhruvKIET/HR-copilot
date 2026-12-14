@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react";
-import { REGIONS, type Region } from "../api";
 import { ArrowIcon, ShieldIcon, SparkIcon } from "../components/Icons";
 import { useAuth } from "../state";
 
@@ -10,16 +9,10 @@ const DEMO_ACCOUNTS = [
   { label: "CEO · Global", email: "rohan.mehta@example.com", role: "CEO" },
 ];
 
-const REGISTRATION_REGIONS = REGIONS.filter((region): region is Exclude<Region, "GLOBAL"> => region !== "GLOBAL");
-
 export function LoginPage() {
-  const { login, register, health, error } = useAuth();
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const { login, health, error } = useAuth();
   const [email, setEmail] = useState("aarav.sharma@example.com");
   const [password, setPassword] = useState("Demo@1234");
-  const [name, setName] = useState("");
-  const [department, setDepartment] = useState("General");
-  const [region, setRegion] = useState<Exclude<Region, "GLOBAL">>("IN");
   const [pending, setPending] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -28,11 +21,7 @@ export function LoginPage() {
     setPending(true);
     setFormError(null);
     try {
-      if (mode === "login") {
-        await login({ email, password });
-      } else {
-        await register({ name, email, password, region, department });
-      }
+      await login({ email, password });
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Authentication failed.");
     } finally {
@@ -41,7 +30,6 @@ export function LoginPage() {
   }
 
   function chooseDemo(demoEmail: string) {
-    setMode("login");
     setEmail(demoEmail);
     setPassword("Demo@1234");
     setFormError(null);
@@ -82,7 +70,7 @@ export function LoginPage() {
           </div>
           <div>
             <strong>Accountable by default</strong>
-            <span>Sessions are server-side; sensitive questions route to a human.</span>
+            <span>HttpOnly sessions, server-side RBAC, and sensitive questions route to a human.</span>
           </div>
         </div>
 
@@ -96,54 +84,12 @@ export function LoginPage() {
 
       <section className="auth-form-panel">
         <div className="auth-card">
-          <div className="auth-tabs">
-            <button
-              type="button"
-              className={`auth-tab ${mode === "login" ? "active" : ""}`}
-              onClick={() => {
-                setMode("login");
-                setFormError(null);
-              }}
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              className={`auth-tab ${mode === "register" ? "active" : ""}`}
-              onClick={() => {
-                setMode("register");
-                setFormError(null);
-              }}
-            >
-              Create account
-            </button>
-          </div>
-
           <div className="auth-card-head">
-            <h2>{mode === "login" ? "Welcome back" : "Join the workspace"}</h2>
-            <p>
-              {mode === "login"
-                ? "Use your work email and password to start a secure session."
-                : "Self-registration creates an employee account in your local region."}
-            </p>
+            <h2>Welcome back</h2>
+            <p>Use your work email and password. Accounts are provisioned by an administrator.</p>
           </div>
 
           <form className="auth-form" onSubmit={submit}>
-            {mode === "register" && (
-              <label className="field">
-                <span>Full name</span>
-                <input
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  minLength={2}
-                  maxLength={120}
-                  placeholder="Aarav Sharma"
-                  autoComplete="name"
-                  required
-                />
-              </label>
-            )}
-
             <label className="field">
               <span>Work email</span>
               <input
@@ -162,77 +108,45 @@ export function LoginPage() {
                 type="password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                minLength={mode === "register" ? 8 : 1}
+                minLength={1}
                 maxLength={256}
-                placeholder={mode === "register" ? "At least 8 characters" : "Your password"}
-                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                placeholder="Your password"
+                autoComplete="current-password"
                 required
               />
             </label>
 
-            {mode === "register" && (
-              <div className="auth-form-row">
-                <label className="field">
-                  <span>Region</span>
-                  <select
-                    value={region}
-                    onChange={(event) => setRegion(event.target.value as Exclude<Region, "GLOBAL">)}
-                  >
-                    {REGISTRATION_REGIONS.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>Department</span>
-                  <input
-                    value={department}
-                    onChange={(event) => setDepartment(event.target.value)}
-                    minLength={2}
-                    maxLength={80}
-                    placeholder="People Operations"
-                    required
-                  />
-                </label>
-              </div>
-            )}
-
             {(formError || error) && <div className="alert alert-error">{formError ?? error}</div>}
 
             <button type="submit" className="primary-button auth-submit" disabled={pending}>
-              {pending ? "Please wait…" : mode === "login" ? "Sign in" : "Create employee account"}
+              {pending ? "Please wait…" : "Sign in"}
               {!pending && <ArrowIcon size={17} />}
             </button>
           </form>
 
-          {mode === "login" && (
-            <div className="demo-accounts">
-              <div className="demo-accounts-head">
-                <strong>Demo accounts</strong>
-                <span className="muted small">Password: Demo@1234</span>
-              </div>
-              <div className="demo-account-grid">
-                {DEMO_ACCOUNTS.map((account) => (
-                  <button
-                    key={account.email}
-                    type="button"
-                    className="demo-account"
-                    onClick={() => chooseDemo(account.email)}
-                  >
-                    <span>{account.label}</span>
-                    <small>{account.role}</small>
-                  </button>
-                ))}
-              </div>
+          <div className="demo-accounts">
+            <div className="demo-accounts-head">
+              <strong>Demo accounts</strong>
+              <span className="muted small">Password: Demo@1234</span>
             </div>
-          )}
+            <div className="demo-account-grid">
+              {DEMO_ACCOUNTS.map((account) => (
+                <button
+                  key={account.email}
+                  type="button"
+                  className="demo-account"
+                  onClick={() => chooseDemo(account.email)}
+                >
+                  <span>{account.label}</span>
+                  <small>{account.role}</small>
+                </button>
+              ))}
+            </div>
+          </div>
 
           <p className="auth-footnote">
-            {mode === "login"
-              ? "Sessions expire automatically. Signing out revokes the server-side session."
-              : "Registration cannot grant elevated roles. HR or the CEO can promote an account later."}
+            Sessions are HttpOnly and expire automatically. Signing out revokes the server-side session.
+            Contact an administrator if you need an account.
           </p>
         </div>
       </section>

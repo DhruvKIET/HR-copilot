@@ -3,11 +3,11 @@ from __future__ import annotations
 from datetime import date, datetime, time
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Escalation, Trace, User
+from ..models import Trace, User
 from ..schemas import (
     AuditSummaryOut,
     FeedbackOut,
@@ -16,20 +16,27 @@ from ..schemas import (
     TraceOut,
     TraceSummaryOut,
 )
+from ..services.audit import record_event
 from ..services.escalation import escalation_counts
-from ..services.security import can_view_trace, get_current_user
+from ..services.rbac import has_permission
+from ..services.security import can_view_trace, require_permission
 
 router = APIRouter(tags=["traces"])
 
 
 def _scope(query, user: User):
-    if user.role in {"hr_admin", "ceo"}:
+    """Server-side trace visibility filter. Deny by default."""
+    if has_permission(user, "traces.view_permitted"):
         return query
     if user.role == "admin":
         return query.where(
             or_(
                 Trace.user_id == user.id,
-                (Trace.user_region == user.region) & (Trace.department == user.department),
+                and_(
+                    Trace.user_region == user.region,
+                    Trace.department == user.department,
+                    Trace.escalation_id.is_(None),
+                ),
             )
         )
     return query.where(Trace.user_id == user.id)
@@ -45,7 +52,7 @@ def list_traces(
     end: date | None = Query(default=None, alias="to"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("traces.view_own")),
     db: Session = Depends(get_db),
 ) -> list[TraceListItem]:
     query = _scope(select(Trace), user)
@@ -74,6 +81,9 @@ def list_traces(
             topic=row.topic,
             status=row.status,
             decision=row.decision,
+            source=row.source,
+            topic_classification=row.topic_classification,
+            conversation_id=row.conversation_id,
             sufficiency_score=row.sufficiency_score,
             threshold_used=row.threshold_used,
             web_used=row.web_used,
@@ -86,7 +96,8 @@ def list_traces(
 
 @router.get("/traces/summary", response_model=AuditSummaryOut)
 def trace_summary(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    user: User = Depends(require_permission("traces.view_own")),
+    db: Session = Depends(get_db),
 ) -> AuditSummaryOut:
     rows = list(db.execute(_scope(select(Trace), user)).scalars())
     total = len(rows)
@@ -119,36 +130,43 @@ def trace_summary(
         avg_sufficiency=round(suff_total / total, 4) if total else 0.0,
         avg_latency_ms=round(latency_total / total, 1) if total else 0.0,
     )
-    escalations = escalation_counts(db) if user.role in {"hr_admin", "ceo"} else {}
+    escalations = (
+        escalation_counts(db) if has_permission(user, "escalations.view") else {}
+    )
     return AuditSummaryOut(traces=summary, escalations=escalations)
 
 
 @router.get("/traces/{trace_id}", response_model=TraceOut)
 def get_trace(
     trace_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("traces.view_own")),
     db: Session = Depends(get_db),
 ) -> TraceOut:
     trace = db.get(Trace, trace_id)
     if trace is None:
         raise HTTPException(status_code=404, detail="Trace not found.")
     if not can_view_trace(user, trace):
-        raise HTTPException(status_code=403, detail="You are not authorized to view this trace.")
+        raise HTTPException(status_code=404, detail="Trace not found.")
     return TraceOut.model_validate(trace)
 
 
 @router.post("/feedback", response_model=FeedbackOut)
 def submit_feedback(
     payload: FeedbackRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("feedback.own")),
     db: Session = Depends(get_db),
 ) -> FeedbackOut:
     trace = db.get(Trace, payload.trace_id)
-    if trace is None:
+    if trace is None or trace.user_id != user.id:
         raise HTTPException(status_code=404, detail="Trace not found.")
-    if trace.user_id != user.id and user.role != "hr_admin":
-        raise HTTPException(status_code=403, detail="You can only rate your own answers.")
     trace.feedback_helpful = payload.helpful
     trace.feedback_comment = payload.comment
     db.commit()
+    record_event(
+        db,
+        "feedback.submit",
+        outcome="ok",
+        actor_user_id=user.id,
+        detail={"trace_id": trace.id},
+    )
     return FeedbackOut(ok=True, trace_id=trace.id)

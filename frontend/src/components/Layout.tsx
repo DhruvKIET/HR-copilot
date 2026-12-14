@@ -14,11 +14,12 @@ import {
 } from "./Icons";
 
 const NAV = [
-  { to: "/", label: "Ask Copilot", icon: ChatIcon, title: "Ask the HR Copilot" },
-  { to: "/documents", label: "Documents", icon: DocsIcon, title: "Knowledge base" },
-  { to: "/traces", label: "Traces", icon: TraceIcon, title: "Execution traces" },
-  { to: "/escalations", label: "Escalations", icon: InboxIcon, title: "HR review queue", staffOnly: true },
-  { to: "/settings", label: "Settings", icon: SettingsIcon, title: "Agent settings" },
+  { to: "/", label: "Ask Copilot", icon: ChatIcon, title: "Ask the HR Copilot", roles: ["employee", "admin", "hr_admin"] },
+  { to: "/documents", label: "Documents", icon: DocsIcon, title: "Knowledge base", roles: ["employee", "admin", "hr_admin"] },
+  { to: "/traces", label: "Traces", icon: TraceIcon, title: "Execution traces", roles: ["admin", "hr_admin"] },
+  { to: "/escalations", label: "Escalations", icon: InboxIcon, title: "HR review queue", roles: ["hr_admin"] },
+  { to: "/executive", label: "Executive", icon: ShieldIcon, title: "Executive summary", roles: ["ceo"] },
+  { to: "/settings", label: "Settings", icon: SettingsIcon, title: "Agent settings", roles: ["admin"] },
 ];
 
 export function Layout() {
@@ -47,10 +48,7 @@ export function Layout() {
         </div>
 
         <nav className="nav">
-          {NAV.filter(
-            (item) =>
-              !item.staffOnly || user?.role === "hr_admin" || user?.role === "ceo",
-          ).map((item) => {
+          {NAV.filter((item) => !!user && item.roles.includes(user.role)).map((item) => {
             const Icon = item.icon;
             return (
               <NavLink

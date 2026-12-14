@@ -41,8 +41,26 @@ class Settings(BaseSettings):
     # Authentication. The demo identity header is intentionally disabled by
     # default and exists only for the seeded offline demo/test harness.
     allow_demo_identity_header: bool = False
-    allow_self_registration: bool = True
+    # Public self-registration is disabled by default. Accounts are created by
+    # an administrator (or the bootstrap CLI/env flow) and default to Employee.
+    allow_self_registration: bool = False
     auth_session_hours: float = 12.0
+    session_cookie_name: str = "hr_copilot_session"
+    csrf_cookie_name: str = "hr_copilot_csrf"
+    csrf_header_name: str = "X-CSRF-Token"
+    cookie_secure: bool | None = None
+    login_max_attempts: int = 5
+    login_attempt_window_seconds: int = 300
+    login_lockout_seconds: int = 900
+
+    # One-time bootstrap (preferred over hardcoded production credentials).
+    # Set these in the environment for the first start, then remove them.
+    bootstrap_admin_email: str = ""
+    bootstrap_admin_password: str = ""
+    bootstrap_admin_name: str = "Bootstrap Admin"
+    bootstrap_hr_email: str = ""
+    bootstrap_hr_password: str = ""
+    bootstrap_hr_name: str = "Bootstrap HR"
 
     # Retrieval / agent tuning
     sufficiency_threshold: float = 0.40
@@ -124,6 +142,16 @@ class Settings(BaseSettings):
         if self.web_search_provider == "none":
             return False
         return bool(self.web_search_api_key)
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.strip().lower() in {"production", "prod", "staging"}
+
+    @property
+    def session_cookie_secure(self) -> bool:
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return self.is_production
 
 
 @lru_cache

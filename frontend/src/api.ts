@@ -1,4 +1,4 @@
-/** Typed API client. Every authenticated call sends a bearer session token. */
+/** Typed API client. Auth uses an HttpOnly session cookie plus a CSRF header. */
 
 export type Role = "employee" | "admin" | "hr_admin" | "ceo";
 export type Region =
@@ -53,6 +53,7 @@ export interface AuthResponse {
   token_type: "bearer";
   expires_in: number;
   user: User;
+  csrf_token: string | null;
 }
 
 export interface LoginPayload {
@@ -156,6 +157,9 @@ export interface ChatResponse {
   trace_id: string;
   status: string;
   answer: string;
+  source: string;
+  query: string;
+  trace: TraceEvent[];
   citations: Citation[];
   web_citations: WebCitation[];
   sufficiency: Sufficiency;
@@ -166,7 +170,69 @@ export interface ChatResponse {
   escalation: Escalation | null;
   warnings: string[];
   clarification: string | null;
+  topic_classification: string | null;
+  topic_confidence: number | null;
+  topic_reason: string | null;
+  guardrail_action: string | null;
+  security_flags: string[];
+  conversation_id: string | null;
+  message_id: string | null;
   demo_notice: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  status: "active" | "archived";
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+  last_message_preview: string | null;
+}
+
+export interface ConversationMessage {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant";
+  content: string;
+  status: string;
+  source: string | null;
+  citations: Citation[];
+  web_citations: WebCitation[];
+  trace_id: string | null;
+  meta: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ConversationDetail extends ConversationSummary {
+  messages: ConversationMessage[];
+}
+
+export interface ExecutiveSummary {
+  generated_at: string;
+  total_questions: number;
+  answered: number;
+  escalated: number;
+  refused: number;
+  other: number;
+  answered_rate: number;
+  avg_sufficiency: number;
+  avg_latency_ms: number;
+  by_status: Record<string, number>;
+  by_topic: Record<string, number>;
+  escalations_by_category: Record<string, number>;
+  escalations_by_status: Record<string, number>;
+  active_documents: number;
+  active_users: number;
+}
+
+export interface AuditEvent {
+  id: string;
+  created_at: string;
+  actor_user_id: string | null;
+  event_type: string;
+  outcome: string;
+  detail: Record<string, unknown>;
 }
 
 export interface DocumentRecord {
@@ -199,6 +265,9 @@ export interface TraceListItem {
   topic: string;
   status: string;
   decision: string;
+  source: string;
+  topic_classification: string;
+  conversation_id: string | null;
   sufficiency_score: number;
   threshold_used: number;
   web_used: boolean;
@@ -212,6 +281,11 @@ export interface Trace extends TraceListItem {
   intent: string;
   detected_region: string | null;
   decision_reason: string;
+  topic_confidence: number;
+  topic_reason: string;
+  guardrail_action: string;
+  security_flags: string[];
+  message_id: string | null;
   coverage: number;
   confidence: number;
   authority: number;
@@ -288,25 +362,30 @@ export class ApiError extends Error {
 }
 
 const BASE = import.meta.env.VITE_API_BASE ?? "";
-const TOKEN_KEY = "hr-copilot.session-token";
+const CSRF_COOKIE = "hr_copilot_csrf";
 
-export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-export function setToken(token: string | null): void {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+function readCookie(name: string): string | null {
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const method = (init.method ?? "GET").toUpperCase();
+  // Double-submit CSRF: only the readable CSRF cookie is sent as a header. The
+  // session token itself is HttpOnly and never touched by JavaScript.
+  if (method !== "GET" && method !== "HEAD") {
+    const csrf = readCookie(CSRF_COOKIE);
+    if (csrf) headers.set("X-CSRF-Token", csrf);
+  }
   if (init.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(`${BASE}${path}`, { ...init, headers });
+  const response = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers,
+    credentials: "include",
+  });
   if (!response.ok) {
     let detail = `Request failed (${response.status})`;
     try {
@@ -316,7 +395,6 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     } catch {
       /* non-JSON error body */
     }
-    if (response.status === 401) setToken(null);
     throw new ApiError(detail, response.status);
   }
   if (response.status === 204) return undefined as T;
@@ -340,11 +418,15 @@ export const api = {
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
 
   users: () => request<User[]>("/api/users"),
+  audit: (limit = 100) => request<AuditEvent[]>(`/api/audit?limit=${limit}`),
 
-  chat: (question: string) =>
+  chat: (question: string, conversationId?: string | null) =>
     request<ChatResponse>("/api/chat", {
       method: "POST",
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({
+        question,
+        ...(conversationId ? { conversation_id: conversationId } : {}),
+      }),
     }),
   chatHistory: () => request<Trace[]>("/api/chat/history"),
   hideChatHistory: (traceId: string) =>
@@ -354,6 +436,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ trace_id: traceId, helpful, comment }),
     }),
+
+  conversations: () => request<{ conversations: ConversationSummary[] }>("/api/conversations"),
+  conversation: (id: string) => request<ConversationDetail>(`/api/conversations/${id}`),
+  createConversation: (title?: string) =>
+    request<ConversationSummary>("/api/conversations", {
+      method: "POST",
+      body: JSON.stringify(title ? { title } : {}),
+    }),
+  updateConversation: (id: string, patch: { title?: string; status?: "active" | "archived" }) =>
+    request<ConversationSummary>(`/api/conversations/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteConversation: (id: string) =>
+    request<void>(`/api/conversations/${id}`, { method: "DELETE" }),
+
+  executiveSummary: () => request<ExecutiveSummary>("/api/executive/summary"),
 
   documents: () => request<DocumentRecord[]>("/api/documents"),
   uploadDocument: (form: FormData) =>
@@ -411,6 +510,10 @@ export const statusLabel: Record<string, string> = {
   answered_partial: "Partial answer",
   answered_web: "Web-assisted",
   answered_generic: "Assistant",
+  greeted: "Greeting",
+  refused_off_topic: "Outside HR scope",
+  refused_security: "Blocked",
+  clarification_needed: "Clarification",
   needs_hr_review: "HR review",
   insufficient_evidence: "Insufficient evidence",
   error: "Error",
@@ -426,6 +529,13 @@ export function statusTone(status: string): "green" | "amber" | "teal" | "violet
       return "teal";
     case "answered_generic":
       return "green";
+    case "greeted":
+      return "teal";
+    case "clarification_needed":
+      return "amber";
+    case "refused_off_topic":
+    case "refused_security":
+      return "red";
     case "needs_hr_review":
       return "violet";
     case "insufficient_evidence":

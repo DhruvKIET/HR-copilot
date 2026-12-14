@@ -9,7 +9,8 @@ from ..models import User
 from ..schemas import ProviderStatus, SettingsOut, SettingsUpdate
 from ..services.embeddings import embedder_warnings, get_embedder
 from ..services.llm import get_llm
-from ..services.security import get_current_user, require_roles
+from ..services.audit import record_event
+from ..services.security import require_permission
 from ..services.settings_store import get_runtime, update_settings
 from ..services.web_search import get_web_provider
 
@@ -83,7 +84,8 @@ def _provider_statuses() -> list[ProviderStatus]:
 
 @router.get("/settings", response_model=SettingsOut)
 def get_settings_endpoint(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    user: User = Depends(require_permission("settings.manage")),
+    db: Session = Depends(get_db),
 ) -> SettingsOut:
     runtime = get_runtime(db)
     return SettingsOut(
@@ -105,7 +107,7 @@ def get_settings_endpoint(
 @router.patch("/settings", response_model=SettingsOut)
 def patch_settings(
     payload: SettingsUpdate,
-    user: User = Depends(require_roles("hr_admin")),
+    user: User = Depends(require_permission("settings.manage")),
     db: Session = Depends(get_db),
 ) -> SettingsOut:
     patch = payload.model_dump(exclude_none=True)
@@ -119,4 +121,11 @@ def patch_settings(
         patch["web_allowed_domains"] = domains
 
     update_settings(db, patch)
+    record_event(
+        db,
+        "settings.update",
+        outcome="ok",
+        actor_user_id=user.id,
+        detail={"count": len(patch)},
+    )
     return get_settings_endpoint(user=user, db=db)

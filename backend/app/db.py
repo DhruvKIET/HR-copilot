@@ -45,6 +45,7 @@ def _migrate_sqlite_auth_schema() -> None:
                 "email": "VARCHAR(255)",
                 "password_hash": "VARCHAR(255)",
                 "is_active": "BOOLEAN NOT NULL DEFAULT 1",
+                "must_change_password": "BOOLEAN NOT NULL DEFAULT 0",
                 "last_login_at": "DATETIME",
             }
             for name, ddl in additions.items():
@@ -58,12 +59,37 @@ def _migrate_sqlite_auth_schema() -> None:
             connection.exec_driver_sql(
                 "UPDATE users SET role = 'admin' WHERE role = 'manager'"
             )
-            if "documents" in {
+
+            tables = {
                 row[0]
                 for row in connection.exec_driver_sql(
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 ).fetchall()
-            }:
+            }
+            if "traces" in tables:
+                trace_columns = {
+                    row[1]
+                    for row in connection.exec_driver_sql("PRAGMA table_info(traces)").fetchall()
+                }
+                trace_additions = {
+                    "source": "VARCHAR(32) NOT NULL DEFAULT 'internal'",
+                    "topic_classification": "VARCHAR(16) NOT NULL DEFAULT 'hr'",
+                    "topic_confidence": "FLOAT NOT NULL DEFAULT 0",
+                    "topic_reason": "TEXT NOT NULL DEFAULT ''",
+                    "guardrail_action": "VARCHAR(24) NOT NULL DEFAULT 'allow'",
+                    "security_flags": "JSON NOT NULL DEFAULT '[]'",
+                    "conversation_id": "VARCHAR(36)",
+                    "message_id": "VARCHAR(36)",
+                }
+                for name, ddl in trace_additions.items():
+                    if name not in trace_columns:
+                        connection.exec_driver_sql(
+                            f"ALTER TABLE traces ADD COLUMN {name} {ddl}"
+                        )
+                connection.exec_driver_sql(
+                    "CREATE INDEX IF NOT EXISTS ix_traces_conversation_id ON traces(conversation_id)"
+                )
+            if "documents" in tables:
                 connection.exec_driver_sql(
                     "UPDATE documents SET access_role = 'admin' "
                     "WHERE access_role = 'manager'"

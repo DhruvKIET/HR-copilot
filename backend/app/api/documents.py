@@ -18,7 +18,7 @@ from ..services.ingestion import (
     reindex_document,
     save_upload,
 )
-from ..services.security import get_current_user, require_roles
+from ..services.security import require_permission
 from ..services.settings_store import get_runtime
 
 router = APIRouter(tags=["documents"])
@@ -31,7 +31,7 @@ VALID_ROLES = {"employee", "admin", "hr_admin", "ceo"}
 
 
 def _visible_documents(db: Session, user: User) -> list[Document]:
-    if user.role in {"hr_admin", "ceo"}:
+    if user.role == "hr_admin":
         query = (
             select(Document)
             .where(Document.region.in_(VALID_REGIONS))
@@ -53,7 +53,8 @@ def _visible_documents(db: Session, user: User) -> list[Document]:
 
 @router.get("/documents", response_model=list[DocumentOut])
 def list_documents(
-    user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    user: User = Depends(require_permission("documents.view_authorized")),
+    db: Session = Depends(get_db),
 ) -> list[DocumentOut]:
     """Employees see only documents they can actually retrieve from.
 
@@ -65,7 +66,7 @@ def list_documents(
 @router.get("/documents/{document_id}", response_model=DocumentOut)
 def get_document(
     document_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("documents.view_authorized")),
     db: Session = Depends(get_db),
 ) -> DocumentOut:
     document = db.get(Document, document_id)
@@ -82,7 +83,7 @@ async def upload_document(
     access_role: str = Form("employee"),
     version: str = Form("1.0"),
     effective_date: str | None = Form(None),
-    user: User = Depends(require_roles("hr_admin")),
+    user: User = Depends(require_permission("documents.manage")),
     db: Session = Depends(get_db),
 ) -> DocumentOut:
     if region not in VALID_REGIONS:
@@ -130,7 +131,7 @@ async def upload_document(
 @router.post("/documents/{document_id}/reindex", response_model=DocumentOut)
 def reindex(
     document_id: str,
-    user: User = Depends(require_roles("hr_admin")),
+    user: User = Depends(require_permission("documents.manage")),
     db: Session = Depends(get_db),
 ) -> DocumentOut:
     document = db.get(Document, document_id)
@@ -150,7 +151,7 @@ def reindex(
 def update_document(
     document_id: str,
     payload: DocumentUpdate,
-    user: User = Depends(require_roles("hr_admin")),
+    user: User = Depends(require_permission("documents.manage")),
     db: Session = Depends(get_db),
 ) -> DocumentOut:
     document = db.get(Document, document_id)
@@ -185,7 +186,7 @@ def update_document(
 @router.delete("/documents/{document_id}")
 def remove_document(
     document_id: str,
-    user: User = Depends(require_roles("hr_admin")),
+    user: User = Depends(require_permission("documents.manage")),
     db: Session = Depends(get_db),
 ) -> dict:
     document = db.get(Document, document_id)

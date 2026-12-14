@@ -54,3 +54,61 @@ def redaction_summary(counts: dict[str, int]) -> str:
         return "no PII patterns matched"
     parts = [f"{label}×{count}" for label, count in sorted(counts.items())]
     return "redacted " + ", ".join(parts) + " (regex heuristic)"
+
+
+# ---------------------------------------------------------------- secret values
+# These patterns deliberately target credential *values*, not ordinary policy
+# phrases such as "password policy" or "API key rotation".
+_SECRET_VALUE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    ("API_KEY", re.compile(r"\bsk-(?:or-)?[A-Za-z0-9_-]{16,}\b")),
+    ("API_KEY", re.compile(r"\bxai-[A-Za-z0-9_-]{16,}\b")),
+    ("API_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("API_KEY", re.compile(r"\bghp_[A-Za-z0-9]{20,}\b")),
+    ("API_KEY", re.compile(r"\btvly-[A-Za-z0-9_-]{16,}\b")),
+    ("BEARER_TOKEN", re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{16,}\b")),
+    (
+        "ENV_SECRET",
+        re.compile(
+            r"(?im)^\s*(?:OPENAI_API_KEY|GROK_API_KEY|WEB_SEARCH_API_KEY|"
+            r"DATABASE_URL|SECRET_KEY|SIGNING_KEY|ACCESS_TOKEN|REFRESH_TOKEN)"
+            r"\s*=\s*\S+"
+        ),
+    ),
+    (
+        "PASSWORD_VALUE",
+        re.compile(
+            r"(?i)\b(?:password|passwd|pwd|db_password|database_password)"
+            r"\s*[:=]\s*[^\s,;]{4,}"
+        ),
+    ),
+    (
+        "PRIVATE_KEY",
+        re.compile(
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+            re.DOTALL,
+        ),
+    ),
+]
+
+_COMPILED_SECRETS = _SECRET_VALUE_PATTERNS
+
+
+def find_secret_material(text: str) -> list[str]:
+    """Return labels for credential-like values found in untrusted text."""
+    labels: list[str] = []
+    for label, pattern in _COMPILED_SECRETS:
+        if pattern.search(text or ""):
+            if label not in labels:
+                labels.append(label)
+    return labels
+
+
+def redact_secrets(text: str) -> RedactionResult:
+    """Mask credential-shaped values so they never reach logs or API payloads."""
+    counts: dict[str, int] = {}
+    output = text or ""
+    for label, pattern in _COMPILED_SECRETS:
+        output, replaced = pattern.subn(f"[REDACTED_{label}]", output)
+        if replaced:
+            counts[label] = counts.get(label, 0) + replaced
+    return RedactionResult(text=output, counts=counts)

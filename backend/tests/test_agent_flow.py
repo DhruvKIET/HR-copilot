@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .conftest import (
+    ADMIN,
     EMPLOYEE,
     HR,
     MANAGER,
@@ -75,7 +76,7 @@ def test_insufficient_evidence_does_not_invent_an_answer(client):
 
 
 def test_threshold_guardrail_blocks_direct_answer(client):
-    patch = client.patch("/api/settings", headers=HR, json={"sufficiency_threshold": 0.99})
+    patch = client.patch("/api/settings", headers=ADMIN, json={"sufficiency_threshold": 0.99})
     assert patch.status_code == 200
     body = ask(client, EMPLOYEE, "How many paternity leave days am I entitled to?")
     assert body["status"] in {"insufficient_evidence", "needs_hr_review"}
@@ -158,7 +159,7 @@ def test_trace_access_control_and_summary(client):
     assert own.status_code == 200
 
     other = client.get(f"/api/traces/{body['trace_id']}", headers={"X-Employee-Id": "u-1004"})
-    assert other.status_code == 403
+    assert other.status_code == 404
 
     summary = client.get("/api/traces/summary", headers=EMPLOYEE).json()
     assert summary["traces"]["total"] >= 1
@@ -199,7 +200,7 @@ def test_user_cannot_hide_another_users_chat_history(client):
 
 
 def test_web_fallback_is_honest_without_provider(client):
-    settings = client.get("/api/settings", headers=EMPLOYEE).json()
+    settings = client.get("/api/settings", headers=ADMIN).json()
     web = [p for p in settings["providers"] if p["name"] == "Web search fallback"][0]
     assert web["configured"] is False
 

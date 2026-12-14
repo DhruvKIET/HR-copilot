@@ -10,8 +10,6 @@ import {
 } from "react";
 import {
   api,
-  getToken,
-  setToken,
   type Health,
   type LoginPayload,
   type RegisterPayload,
@@ -45,13 +43,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const healthStatus = await api.health();
         if (!cancelled) setHealth(healthStatus);
-        if (getToken()) {
-          try {
-            const current = await api.me();
-            if (!cancelled) setUser(current);
-          } catch {
-            setToken(null);
-          }
+        try {
+          // Restore the HttpOnly cookie session without storing any token in JS.
+          const current = await api.me();
+          if (!cancelled) setUser(current);
+        } catch {
+          if (!cancelled) setUser(null);
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "Could not reach the HR Copilot API.");
@@ -66,25 +63,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (payload: LoginPayload) => {
     const result = await api.login(payload);
-    setToken(result.access_token);
     setUser(result.user);
     setError(null);
   }, []);
 
   const register = useCallback(async (payload: RegisterPayload) => {
     const result = await api.register(payload);
-    setToken(result.access_token);
     setUser(result.user);
     setError(null);
   }, []);
 
   const logout = useCallback(async () => {
     try {
-      if (getToken()) await api.logout();
+      await api.logout();
     } catch {
       /* the local session is cleared even if the API is unreachable */
     } finally {
-      setToken(null);
       setUser(null);
     }
   }, []);

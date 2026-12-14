@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, pct, type AppSettings } from "../api";
+import { api, formatDate, pct, type AppSettings, type AuditEvent } from "../api";
 import { ShieldIcon } from "../components/Icons";
 import { Skeleton } from "../components/ui";
 import { useAuth, useToast } from "../state";
@@ -15,8 +15,9 @@ export function SettingsPage() {
   const [domains, setDomains] = useState("");
   const [sensitive, setSensitive] = useState(true);
   const [redaction, setRedaction] = useState(true);
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
 
-  const isHr = user?.role === "hr_admin";
+  const isAdmin = user?.role === "admin";
   const thresholdValue = threshold ?? 0;
   const coverageValue = coverage ?? 0;
 
@@ -49,6 +50,22 @@ export function SettingsPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
+
+  useEffect(() => {
+    if (!user || user.role !== "admin") return;
+    let cancelled = false;
+    api
+      .audit(50)
+      .then((events) => {
+        if (!cancelled) setAudit(events);
+      })
+      .catch(() => {
+        /* audit visibility is best-effort */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, user?.role]);
 
   async function save() {
     if (!user || !settings || threshold == null || coverage == null) return;
@@ -88,12 +105,12 @@ export function SettingsPage() {
         <div>
           <p>
             Runtime controls for the sufficiency gate, sensitive-topic routing, PII redaction and the allow-listed
-            web fallback. {isHr ? "Changes apply immediately." : "Only HR admins can change these values."}
+            web fallback. {isAdmin ? "Changes apply immediately." : "Only admins can change these values."}
           </p>
         </div>
       </section>
 
-      {!isHr && (
+      {!isAdmin && (
         <div className="alert alert-info">
           <ShieldIcon size={16} /> You are viewing these settings read-only as {user?.role.replace("_", " ")}.
         </div>
@@ -118,7 +135,7 @@ export function SettingsPage() {
               max={1}
               step={0.01}
               value={thresholdValue}
-              disabled={!isHr}
+              disabled={!isAdmin}
               onChange={(event) => setThreshold(Number(event.target.value))}
             />
             <div className="muted small">Current question is answered only at or above {pct(thresholdValue)}.</div>
@@ -138,7 +155,7 @@ export function SettingsPage() {
               max={1}
               step={0.01}
               value={coverageValue}
-              disabled={!isHr}
+              disabled={!isAdmin}
               onChange={(event) => setCoverage(Number(event.target.value))}
             />
             <div className="muted small">
@@ -157,7 +174,7 @@ export function SettingsPage() {
             <input
               type="checkbox"
               checked={sensitive}
-              disabled={!isHr}
+              disabled={!isAdmin}
               onChange={(event) => setSensitive(event.target.checked)}
             />
           </label>
@@ -169,7 +186,7 @@ export function SettingsPage() {
             <input
               type="checkbox"
               checked={redaction}
-              disabled={!isHr}
+              disabled={!isAdmin}
               onChange={(event) => setRedaction(event.target.checked)}
             />
           </label>
@@ -179,7 +196,7 @@ export function SettingsPage() {
             <span className="field-label">Allow-listed domains</span>
             <input
               value={domains}
-              disabled={!isHr}
+              disabled={!isAdmin}
               onChange={(event) => setDomains(event.target.value)}
               placeholder="gov.uk, europa.eu"
             />
@@ -207,7 +224,7 @@ export function SettingsPage() {
         <p className="muted small">{settings?.note}</p>
       </section>
 
-      {isHr && (
+      {isAdmin && (
         <div className="form-actions sticky-actions">
           <button type="button" className="primary-button" disabled={saving} onClick={save}>
             {saving ? "Saving…" : "Save settings"}
@@ -222,6 +239,29 @@ export function SettingsPage() {
           </button>
         </div>
       )}
+
+      <section className="panel">
+        <h3 className="panel-title">Recent security & audit events</h3>
+        <p className="muted small">
+          Operational metadata only. Passwords, tokens, prompts and raw payloads are never recorded.
+        </p>
+        {audit.length === 0 ? (
+          <p className="muted small">No audit events yet.</p>
+        ) : (
+          <div className="audit-table">
+            {audit.slice(0, 25).map((event) => (
+              <div key={event.id} className="audit-row">
+                <span className="mono small">{formatDate(event.created_at)}</span>
+                <strong>{event.event_type}</strong>
+                <span className={`pill ${event.outcome === "ok" ? "pill-green" : "pill-amber"}`}>
+                  {event.outcome}
+                </span>
+                <span className="muted small">{event.actor_user_id ?? "anonymous"}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="demo-notice">
         <strong>Demo notice:</strong> {settings?.demo_notice} The sufficiency score is a transparent heuristic, not a

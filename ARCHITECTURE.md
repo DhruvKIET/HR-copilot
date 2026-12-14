@@ -11,12 +11,14 @@ and the deliberate trade-offs of the demo.
 ┌──────────────────────────────┐        ┌──────────────────────────────────────┐
 │ React + TypeScript + Vite    │  HTTP  │ FastAPI                              │
 │                              │ /api   │                                      │
-│ Ask Copilot                  │◄──────►│ /chat   /traces   /documents         │
-│ Documents                    │        │ /escalations   /settings   /health   │
-│ Traces + trace drawer        │        │                                      │
-│ Escalations                  │        │ Auth shim: X-Employee-Id → DB user   │
-│ Settings                     │        │ Role / region resolved server-side   │
-└──────────────────────────────┘        └───────────────┬──────────────────────┘
+│ Ask Copilot + history     │◄──────►│ /auth   /chat   /conversations       │
+│ Documents                 │        │ /traces   /documents   /escalations  │
+│ Traces + trace drawer     │        │ /settings   /users   /audit          │
+│ Escalations / Executive   │        │ /executive   /health                 │
+│ Settings (admin)          │        │                                      │
+│                           │        │ HttpOnly session or bearer token     │
+└───────────────────────────┘        │ CSRF + central RBAC on every route   │
+                                     └───────────────┬──────────────────────┘
                                                         │
                                             ┌───────────▼────────────┐
                                             │ Agent orchestrator     │
@@ -26,8 +28,8 @@ and the deliberate trade-offs of the demo.
         ┌───────────────────────────────────────────────┼───────────────────────────────────────────────┐
         │                                               │                                               │
 ┌───────▼────────┐                            ┌─────────▼─────────┐                            ┌────────▼────────┐
-│ Query          │                            │ Hybrid retrieval  │                            │ Answer + audit  │
-│ understanding  │                            │ BM25 + dense +RRF │                            │ citations/trace │
+│ Security +     │                            │ Hybrid retrieval  │                            │ Answer + audit  │
+│ HR guardrail   │                            │ BM25 + dense +RRF │                            │ citations/trace │
 └───────┬────────┘                            └─────────┬─────────┘                            └────────┬────────┘
         │                                               │                                               │
         │                                     ┌─────────▼─────────┐                                     │
@@ -43,8 +45,10 @@ and the deliberate trade-offs of the demo.
                                               └─────────┬─────────┘
                                                         │
                                     ┌───────────────────▼───────────────────┐
-                                    │ SQLite: users, documents, chunks,     │
-                                    │ traces, escalations, runtime settings │
+                                    │ SQLite: users, auth_sessions,         │
+                                    │ documents, chunks, conversations,     │
+                                    │ messages, traces, escalations,        │
+                                    │ audit_events, runtime settings        │
                                     └───────────────────────────────────────┘
 ```
 
@@ -57,7 +61,28 @@ falls back to `index.html` for client-side routes. In development Vite proxies
 ## 2. Request lifecycle
 
 `POST /api/chat` calls `services/orchestrator.answer_question`, which executes
-seven traced stages inside one request.
+the security screen and HR-topic guardrail first, then seven traced RAG stages
+inside one request.
+
+### Stage 0 — Security screen and HR-topic guardrail
+
+Before any retrieval or web call:
+
+1. `prompt_security.screen_input` classifies the request and blocks
+   instruction-override, impersonation, system-prompt extraction and
+   credential/env/secret requests. A blocked request returns a polite refusal
+   with `status=refused_security`, no citations and no retrieval.
+2. `hr_guardrail.classify` returns `hr | non_hr | greeting | ambiguous | mixed`
+   with confidence and a reason.
+   - `non_hr` → refuse without retrieval or web.
+   - `greeting` → friendly reply without retrieval.
+   - `greeting + HR` and `mixed` → continue with the HR portion.
+   - `ambiguous` → ask a clarification question.
+   - malformed/timeout/unknown output → safe fallback (no tool calls).
+3. Sensitive HR categories still flow into the existing escalation rules.
+
+Both stages are recorded on the trace (`security_flags`, `topic_classification`,
+`topic_confidence`, `topic_reason`, `guardrail_action`).
 
 ### Stage 1 — Query understanding
 
@@ -181,26 +206,35 @@ a source**. It escalates with `web_unavailable` and records
   sentences from focused, high-coverage passages, anchors on question terms,
   prefers regional text and quantity-bearing sentences, deduplicates sentences,
   and appends `[n]` markers. This guarantees every claim exists in the corpus.
-- **LLM mode (`openai` / `ollama`):** the model receives numbered evidence and a
-  strict system prompt. The returned citation ids are validated against the
-  supplied evidence. Unknown ids are dropped; if validation fails or the model
-  errors, the pipeline falls back to the extractive writer.
+- **LLM mode (`openai` / `ollama`):** the model receives numbered evidence inside
+  an explicit untrusted-data boundary and a strict system prompt. The returned
+  citation ids are validated against the supplied evidence. Unknown ids are
+  dropped; if validation fails or the model errors, the pipeline falls back to
+  the extractive writer.
 - **Web-assisted:** web results are cited with URL/domain/retrieval timestamp;
   the answer is labelled `answered_web`.
-- The final answer is PII-redacted once more as a last line of defence.
+- **Output screening:** the final answer passes secret-value detection and PII
+  redaction. A detected secret is redacted and, when the response cannot be made
+  safe, the request fails closed with a safe refusal rather than echoing it.
 
-### Stage 7 — Escalation and audit
+### Stage 7 — Escalation, conversation persistence and audit
 
 If the decision requires escalation, an `Escalation` row is created with a
 category (`harassment`, `medical`, `legal`, `termination`, `contradictory_sources`,
 `region_scope`, `insufficient_evidence`, `web_unavailable`, `policy_gap`,
 `ambiguous_evidence`). The trace stores the escalation id.
 
+The assistant message is persisted in the user-owned conversation (auto-created
+when the request has no `conversation_id`) with its content, status, source,
+citations and trace id. Conversation deletion removes messages but retains audit
+traces.
+
 The `Trace` row contains:
 
 - actor (id, role, region, department)
 - question, normalized query, topic, intent, detected region
-- status, decision, decision reason
+- security flags, HR topic classification/confidence/reason, guardrail action
+- status, decision, decision reason, source, conversation and message ids
 - score components and threshold used
 - answer, internal citations, web citations
 - evidence summaries (scores, coverage, snippet)
@@ -208,7 +242,8 @@ The `Trace` row contains:
 - optional feedback
 
 Nothing is written if the pipeline raises; the error path still records a trace
-where possible and returns a safe error.
+where possible and returns a safe error that never includes a stack trace, SQL,
+prompt, credential or filesystem path.
 
 ---
 
@@ -265,15 +300,22 @@ exercise this path.
 ## 4. Data model
 
 ```text
-User(id, name, role, region, department, tenure_months)
+User(id, name, email, password_hash, role, region, department,
+     tenure_months, is_active, must_change_password, timestamps)
+AuthSession(token_hash PK, user_id → User, created_at, expires_at)
 Document(id, title, filename, stored_path, doc_type, region, access_role,
          version, effective_date, status, is_synthetic, source_note,
          size_bytes, chunk_count, embedding_model, error, timestamps)
 Chunk(id, document_id → Document, chunk_index, section, page, text,
       embedding BLOB, token_count, injection_flag)
+Conversation(id, user_id → User, title, status, timestamps)
+Message(id, conversation_id → Conversation, role, content, status, source,
+        citations JSON, web_citations JSON, trace_id, meta JSON, created_at)
 Trace(id, created_at, user_id, user_role, user_region, department,
       question, normalized_query, topic, intent, detected_region,
-      status, decision, decision_reason,
+      status, decision, decision_reason, source,
+      topic_classification, topic_confidence, topic_reason,
+      guardrail_action, security_flags JSON, conversation_id, message_id,
       sufficiency_score, coverage, confidence, authority,
       contradiction_penalty, threshold_used,
       answer, citations JSON, web_citations JSON, evidence JSON,
@@ -281,6 +323,7 @@ Trace(id, created_at, user_id, user_role, user_region, department,
       escalation_id, latency_ms, feedback_helpful, feedback_comment)
 Escalation(id, trace_id, user_id, question, reason, category, status,
            resolution_note, assigned_to, timestamps)
+AuditEvent(id, created_at, actor_user_id, event_type, outcome, detail JSON)
 Setting(key, value JSON, updated_at)
 ```
 
@@ -316,50 +359,116 @@ embeddings.
 
 ## 6. Security and access control
 
-### Identity
+### Identity and session lifecycle
 
-The demo client sends `X-Employee-Id`. The server:
+1. `POST /api/auth/login` normalises the email, checks the in-process lockout
+   window, verifies the bcrypt hash (or a legacy PBKDF2 hash, upgraded on
+   success), rejects inactive accounts, and creates an `AuthSession` row.
+2. The raw session token is returned once in an **HttpOnly, SameSite=Lax**
+   cookie. Only `sha256(token)` is stored, so a database read does not yield a
+   usable credential. The separate CSRF cookie is readable by the SPA.
+3. `get_current_user` resolves the bearer header first, then the cookie. For
+   cookie-authenticated unsafe methods it enforces the double-submit CSRF check
+   (`X-CSRF-Token` must equal the CSRF cookie).
+4. Expired sessions and inactive users return 401. Logout deletes the session
+   row and clears both cookies.
+5. The bearer token is only returned to clients that send
+   `X-Auth-Mode: bearer`; browser JavaScript never receives it.
 
-1. Looks up the user row.
-2. Rejects unknown ids with `401`.
-3. Uses the stored role/region for every decision.
+`X-Employee-Id` is an opt-in demo fallback (`ALLOW_DEMO_IDENTITY_HEADER`). When
+enabled it bypasses passwords and CSRF, so it is disabled by default and only
+used by local demos and the evaluation harness.
 
-No endpoint accepts a client-supplied role. `require_roles("hr_admin")` guards
-uploads, document mutation, escalation management and settings writes.
+### Authorization
+
+`services/rbac.py` is the single permission matrix. `require_permission` is
+applied per route; unknown roles and permissions deny by default.
+
+| Capability | Employee | Admin | HR Admin | CEO |
+| --- | --- | --- | --- | --- |
+| `chat.ask`, own conversations/history | ✓ | ✓ | ✓ | — |
+| Own traces + feedback | ✓ | ✓ | ✓ | — |
+| Authorized documents | ✓ | ✓ | ✓ | — |
+| Document management | — | — | ✓ | — |
+| Escalation review | — | — | ✓ | — |
+| Operational trace audit | own | scoped, non-sensitive | all | — |
+| Users, settings, audit log | — | ✓ | — | — |
+| Executive aggregate | — | — | — | ✓ |
+
+- Users cannot change their own role or deactivate themselves. The last active
+  Admin cannot be demoted or deactivated.
+- Cross-user conversations, traces and history return **404** to avoid existence
+  disclosure.
+- CEO has a single read-only aggregate endpoint; it cannot read individual
+  conversations, cases, traces, restricted documents or credentials.
 
 ### Document scope
 
 `allowed_roles(role)` implements cumulative access:
 
 - employee → `employee` documents
-- manager → `employee` + `manager`
+- admin → `employee` + `admin` (the legacy manager scope)
 - HR admin → all roles
+- CEO → no document retrieval (no chat access)
 
-Region scope is `user.region` plus `GLOBAL`. HR admins are also region-scoped in
-chat; they do not automatically retrieve other regions’ policies.
+Region scope is `user.region` plus `GLOBAL` for roles that can chat. HR admins
+are also region-scoped in chat; they do not automatically retrieve other
+regions’ policies.
 
 ### Trace scope
 
-- employee → own traces
-- manager → own + same region and department
+- employee → own traces only
+- admin → own + same region/department, never sensitive escalated cases
 - HR admin → all traces
+- CEO → none
 
-`GET /api/traces/{id}` returns `403` for other users. Document listings use the
-same scope as retrieval, so an employee never sees a restricted document card.
+`GET /api/traces/{id}` returns `404` when not permitted. Document listings use
+the same scope as retrieval, so an employee never sees a restricted document
+card.
 
-### Prompt injection
+### Prompt-injection and secret defense
 
-At ingestion, text matching instruction-override patterns is flagged. At
-retrieval, flagged chunks and runtime-detected injections are removed before
-scoring and the response includes a warning. The LLM system prompt also states
-that evidence is untrusted data. In demo mode the extractive writer cannot
-execute instructions.
+- Input text, history, metadata, filenames, retrieved chunks, web results and tool
+  output pass through `prompt_security`. Detection is deterministic-first.
+- Instruction-override, impersonation and system-prompt extraction are refused.
+  Requests for API keys, passwords, tokens, `.env` contents, environment
+  variables, hidden instructions or chain-of-thought are refused without
+  retrieval and never enter a prompt.
+- Evidence is wrapped as untrusted data. Ingestion and runtime both flag injected
+  passages; flagged chunks are removed before scoring and the response includes a
+  warning.
+- Output screening redacts detected secret values and fails closed if a response
+  cannot be made safe.
+- The detectors are pattern-based heuristics, not a formal DLP or jailbreak
+  classifier; this limitation is documented and tested against common attacks.
+
+### HR-topic guardrail
+
+`services/hr_guardrail.py` runs **before** retrieval. It returns one of
+`hr | non_hr | greeting | ambiguous | mixed` with confidence and a reason:
+
+- `non_hr` → polite refusal, zero retrieval/web calls.
+- `greeting` → friendly reply, zero retrieval.
+- `greeting` containing an HR request or `mixed` → continue with the HR portion.
+- `ambiguous` → clarification question.
+- malformed/timeout/unknown → safe fallback.
+
+Sensitive topics stay classified as HR so the existing escalation rules still
+apply.
 
 ### PII
 
 Regexes cover email, phone (separator-aware so policy numbers are not redacted),
 PAN, Aadhaar, SSN and card numbers. Redaction happens at ingestion and again on
 the final answer. This is a heuristic, not a DLP product.
+
+### Audit and retention
+
+Security-relevant actions (login success/failure/rate-limit, logout,
+registration, user/role changes, settings changes) write an `AuditEvent` with
+actor, event type, outcome and a small metadata object. Passwords, tokens,
+prompts and raw request bodies are never recorded. Deleting a conversation
+deletes its messages but intentionally retains the trace and audit history.
 
 ---
 
@@ -373,11 +482,14 @@ Stored in the `settings` table and exposed through `/api/settings`:
 - `sensitive_escalation_enabled`
 - `pii_redaction_enabled`
 
-HR changes apply to the next question. The trace records the threshold actually
-used, so historical decisions remain auditable after a settings change.
+HR/Admin changes apply to the next question. The trace records the threshold
+actually used, so historical decisions remain auditable after a settings change.
+`GET` and `PATCH /api/settings` are Admin-only; HR Admin manages documents and
+escalations instead.
 
-Environment settings (`.env`) control providers, database, seeding, upload limits
-and defaults. `.env.example` documents every variable.
+Environment settings (`.env`) control providers, database, seeding, upload
+limits, session/cookie policy, login lockout and bootstrap accounts.
+`.env.example` documents every variable.
 
 ---
 
@@ -385,7 +497,8 @@ and defaults. `.env.example` documents every variable.
 
 | Need | Change |
 | --- | --- |
-| Real authentication | Replace `services/security.get_current_user` with OIDC/JWT validation; keep the `User` contract |
+| Enterprise SSO / MFA | Replace the password login with OIDC/SAML and keep the `User` + session contracts |
+| Shared login lockout | Move `services/auth` failure counters to Redis or a DB table for multi-worker deployments |
 | Better semantic retrieval | `EMBEDDING_PROVIDER=sentence-transformers`, re-index, keep RRF |
 | Managed vector DB | Replace the SQLite vector matrix in `hybrid_search` with an adapter that returns ranked ids |
 | Better answers | `LLM_PROVIDER=openai` or `ollama`; citation validation stays in place |
@@ -410,3 +523,8 @@ and defaults. `.env.example` documents every variable.
    the system escalates and says so. It never invents a web result or citation.
 5. **Server-side scope over prompt instructions.** Authorization is applied to
    rows before retrieval; the model never sees what the user may not access.
+6. **Deterministic guardrail before retrieval.** A transparent classifier keeps
+   off-topic requests away from the corpus and web provider. The trade-off is
+   lexical recall: unusual paraphrases may be asked to clarify rather than
+   answered. Pattern-based secret/injection detectors reduce risk but are not a
+   substitute for a trained moderation model.

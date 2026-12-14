@@ -11,6 +11,10 @@ def _email(prefix: str) -> str:
     return f"{prefix}.{uuid.uuid4().hex[:10]}@example.com"
 
 
+def _admin_headers(client):
+    return login(client, "maya.iyer@example.com")
+
+
 def test_login_me_and_logout(client):
     headers = login(client, "aarav.sharma@example.com")
 
@@ -29,7 +33,24 @@ def test_login_me_and_logout(client):
     assert client.get("/api/auth/me", headers=headers).status_code == 401
 
 
-def test_registration_forces_employee_role(client):
+def test_self_registration_is_disabled_by_default(client):
+    response = client.post(
+        "/api/auth/register",
+        json={
+            "name": "New Hire",
+            "email": _email("new.hire"),
+            "password": "Secret123!",
+            "region": "US",
+            "department": "Support",
+            "role": "ceo",  # ignored even when enabled
+        },
+    )
+    assert response.status_code == 403
+    assert "disabled" in response.json()["detail"].lower()
+
+
+def test_registration_always_forces_employee_role(client, monkeypatch):
+    monkeypatch.setattr(settings, "allow_self_registration", True)
     email = _email("new.hire")
     response = client.post(
         "/api/auth/register",
@@ -72,16 +93,22 @@ def test_registration_forces_employee_role(client):
     assert global_region.status_code == 422
 
 
-def test_user_management_is_hr_and_ceo_scoped(client):
+def test_only_admin_manages_users(client):
     employee_headers = login(client, "aarav.sharma@example.com")
     assert client.get("/api/users", headers=employee_headers).status_code == 403
 
     hr_headers = login(client, "priya.nair@example.com")
-    assert client.get("/api/users", headers=hr_headers).status_code == 200
+    assert client.get("/api/users", headers=hr_headers).status_code == 403
 
-    hr_creates_admin = client.post(
+    ceo_headers = login(client, "rohan.mehta@example.com")
+    assert client.get("/api/users", headers=ceo_headers).status_code == 403
+
+    admin_headers = _admin_headers(client)
+    assert client.get("/api/users", headers=admin_headers).status_code == 200
+
+    created = client.post(
         "/api/users",
-        headers=hr_headers,
+        headers=admin_headers,
         json={
             "name": "Regional Admin",
             "email": _email("regional.admin"),
@@ -91,66 +118,69 @@ def test_user_management_is_hr_and_ceo_scoped(client):
             "department": "People Operations",
         },
     )
-    assert hr_creates_admin.status_code == 201
-    assert hr_creates_admin.json()["role"] == "admin"
+    assert created.status_code == 201
+    assert created.json()["role"] == "admin"
 
-    hr_cannot_create_ceo = client.post(
-        "/api/users",
-        headers=hr_headers,
-        json={
-            "name": "Shadow Executive",
-            "email": _email("shadow.exec"),
-            "password": "Secret123!",
-            "role": "ceo",
-            "region": "GLOBAL",
-            "department": "Executive Office",
-        },
+
+def test_last_active_admin_is_protected(client):
+    admin_headers = _admin_headers(client)
+    admin_id = "u-2001"
+
+    # Self-service privilege changes are refused outright.
+    demote = client.patch(
+        f"/api/users/{admin_id}", headers=admin_headers, json={"role": "employee"}
     )
-    assert hr_cannot_create_ceo.status_code == 403
+    assert demote.status_code == 400
+    assert "your own role" in demote.json()["detail"]
 
-    ceo_headers = login(client, "rohan.mehta@example.com")
-    ceo_creates_ceo = client.post(
-        "/api/users",
-        headers=ceo_headers,
-        json={
-            "name": "Second Executive",
-            "email": _email("second.exec"),
-            "password": "Secret123!",
-            "role": "ceo",
-            "region": "GLOBAL",
-            "department": "Executive Office",
-        },
+    deactivate = client.patch(
+        f"/api/users/{admin_id}", headers=admin_headers, json={"is_active": False}
     )
-    assert ceo_creates_ceo.status_code == 201
-    assert ceo_creates_ceo.json()["role"] == "ceo"
+    assert deactivate.status_code == 400
+    assert "your own account" in deactivate.json()["detail"]
+
+    # A no-op role update is allowed.
+    role = client.patch(
+        f"/api/users/{admin_id}", headers=admin_headers, json={"role": "admin"}
+    )
+    assert role.status_code == 200
+
+    # The invariant itself: at least one active admin remains.
+    from app.db import SessionLocal
+
+    from app.api.users import _active_admin_count
+
+    db = SessionLocal()
+    try:
+        assert _active_admin_count(db) >= 1
+    finally:
+        db.close()
 
 
-def test_ceo_has_global_document_visibility(client):
-    employee_headers = login(client, "aarav.sharma@example.com")
-    employee_docs = client.get("/api/documents", headers=employee_headers).json()
-    assert {doc["region"] for doc in employee_docs} <= {"IN", "GLOBAL"}
-    assert {doc["access_role"] for doc in employee_docs} == {"employee"}
-
-    admin_headers = login(client, "maya.iyer@example.com")
-    admin_docs = client.get("/api/documents", headers=admin_headers).json()
-    assert {doc["region"] for doc in admin_docs} <= {"IN", "GLOBAL"}
-    assert "admin" in {doc["access_role"] for doc in admin_docs}
-
+def test_ceo_is_aggregate_only(client):
     ceo_headers = login(client, "rohan.mehta@example.com")
-    ceo_docs = client.get("/api/documents", headers=ceo_headers).json()
-    regions = {doc["region"] for doc in ceo_docs}
-    assert {"IN", "US", "GLOBAL"} <= regions
-    assert {"employee", "admin"} <= {doc["access_role"] for doc in ceo_docs}
+
+    assert client.get("/api/users", headers=ceo_headers).status_code == 403
+    assert client.get("/api/documents", headers=ceo_headers).status_code == 403
+    assert client.get("/api/traces", headers=ceo_headers).status_code == 403
+    assert client.get("/api/escalations", headers=ceo_headers).status_code == 403
+    assert client.post("/api/chat", headers=ceo_headers, json={"question": "leave policy"}).status_code == 403
+
+    summary = client.get("/api/executive/summary", headers=ceo_headers)
+    assert summary.status_code == 200
+    body = summary.json()
+    assert "total_questions" in body
+    assert "by_status" in body
+    # Aggregate only: no individual question/case payloads.
+    assert "traces" not in body and "escalations" not in body
 
 
-def test_ceo_answers_cross_region_question(client):
-    headers = login(client, "rohan.mehta@example.com")
-    body = ask(client, headers, "How many annual leave days do US employees get?")
-    assert body["status"] == "answered_internal"
-
-    trace = client.get(f"/api/traces/{body['trace_id']}", headers=headers).json()
-    regions = {item["region"] for item in trace["evidence"]}
-    assert "US" in regions
+def test_hr_sees_documents_but_not_user_administration(client):
+    hr_headers = login(client, "priya.nair@example.com")
+    docs = client.get("/api/documents", headers=hr_headers)
+    assert docs.status_code == 200
+    assert any(doc["is_synthetic"] for doc in docs.json())
+    assert client.get("/api/users", headers=hr_headers).status_code == 403
 
 
 def test_demo_identity_header_can_be_disabled(client, monkeypatch):
@@ -159,3 +189,87 @@ def test_demo_identity_header_can_be_disabled(client, monkeypatch):
     assert client.get("/api/auth/me", headers=EMPLOYEE).status_code == 401
     assert client.get("/api/auth/me", headers=HR).status_code == 401
     assert client.get("/api/auth/me", headers=CEO).status_code == 401
+
+
+def test_cookie_session_and_csrf(client):
+    response = client.post(
+        "/api/auth/login",
+        json={"email": "aarav.sharma@example.com", "password": "Demo@1234"},
+    )
+    assert response.status_code == 200
+    csrf = response.json()["csrf_token"]
+    assert csrf
+
+    # Session restoration works from the HttpOnly cookie alone.
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["role"] == "employee"
+
+    # A state change without the CSRF header is rejected.
+    blocked = client.post("/api/chat", json={"question": "How much paternity leave?"})
+    assert blocked.status_code == 403
+
+    allowed = client.post(
+        "/api/chat",
+        headers={"X-CSRF-Token": csrf},
+        json={"question": "How much paternity leave?"},
+    )
+    assert allowed.status_code == 200
+
+
+def test_bearer_clients_do_not_need_csrf(client):
+    headers = login(client, "aarav.sharma@example.com")
+    body = ask(client, headers, "How many paternity leave days am I entitled to?")
+    assert body["status"] == "answered_internal"
+
+
+def test_login_rate_limit_returns_retry_after(client):
+    for _ in range(4):
+        response = client.post(
+            "/api/auth/login",
+            json={"email": "aarav.sharma@example.com", "password": "wrong-password"},
+        )
+        assert response.status_code == 401
+        assert response.json()["detail"] == "Email or password is incorrect."
+
+    locked = client.post(
+        "/api/auth/login",
+        json={"email": "aarav.sharma@example.com", "password": "wrong-password"},
+    )
+    assert locked.status_code == 429
+    assert int(locked.headers["Retry-After"]) >= 1
+    assert "Too many" in locked.json()["detail"]
+
+    # The correct password is also blocked while the lockout is active.
+    correct = client.post(
+        "/api/auth/login",
+        json={"email": "aarav.sharma@example.com", "password": "Demo@1234"},
+    )
+    assert correct.status_code == 429
+
+
+def test_unknown_account_and_wrong_password_share_generic_error(client):
+    unknown = client.post(
+        "/api/auth/login",
+        json={"email": _email("nobody"), "password": "whatever"},
+    )
+    known = client.post(
+        "/api/auth/login",
+        json={"email": "aarav.sharma@example.com", "password": "whatever"},
+    )
+    assert unknown.status_code == known.status_code == 401
+    assert unknown.json()["detail"] == known.json()["detail"]
+
+
+def test_admin_can_read_sanitized_audit_events(client):
+    admin_headers = _admin_headers(client)
+    response = client.get("/api/audit?limit=50", headers=admin_headers)
+    assert response.status_code == 200
+    events = response.json()
+    assert events
+    assert all("password" not in str(event["detail"]).lower() for event in events)
+    assert any(event["event_type"] == "auth.login" for event in events)
+
+    employee_headers = login(client, "aarav.sharma@example.com")
+    assert client.get("/api/audit", headers=employee_headers).status_code == 403
+    assert client.get("/api/audit", headers=HR).status_code == 403

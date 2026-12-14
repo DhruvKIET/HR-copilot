@@ -5,7 +5,7 @@ from app.services.ingestion import pack_chunks, TextBlock
 from app.services.redaction import redact
 from app.services.text_utils import tokenize
 
-from .conftest import EMPLOYEE, HR, ask
+from .conftest import ADMIN, EMPLOYEE, HR, ask
 
 
 def test_redaction_masks_common_identifiers():
@@ -147,13 +147,13 @@ def test_prompt_injection_text_is_never_used_as_evidence(client, tmp_path):
 
 def test_settings_validation(client):
     bad = client.patch(
-        "/api/settings", headers=HR, json={"web_allowed_domains": ["https://bad.example/path"]}
+        "/api/settings", headers=ADMIN, json={"web_allowed_domains": ["https://bad.example/path"]}
     )
     assert bad.status_code == 400
 
     good = client.patch(
         "/api/settings",
-        headers=HR,
+        headers=ADMIN,
         json={
             "sufficiency_threshold": 0.45,
             "web_allowed_domains": ["gov.uk", "europa.eu"],

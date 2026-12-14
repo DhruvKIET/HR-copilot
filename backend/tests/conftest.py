@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.db import reset_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.services.auth import DEMO_PASSWORD  # noqa: E402
+from app.services.auth import DEMO_PASSWORD, reset_all_rate_limits  # noqa: E402
 
 EMPLOYEE = {"X-Employee-Id": "u-1001"}
 ADMIN = {"X-Employee-Id": "u-2001"}
@@ -30,7 +30,11 @@ SG_EMPLOYEE = {"X-Employee-Id": "u-1003"}
 
 
 def login(client: TestClient, email: str, password: str = DEMO_PASSWORD) -> dict:
-    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    response = client.post(
+        "/api/auth/login",
+        headers={"X-Auth-Mode": "bearer"},
+        json={"email": email, "password": password},
+    )
     assert response.status_code == 200, response.text
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -39,6 +43,7 @@ def login(client: TestClient, email: str, password: str = DEMO_PASSWORD) -> dict
 @pytest.fixture()
 def client():
     reset_db()
+    reset_all_rate_limits()
     with TestClient(app) as test_client:
         yield test_client
 

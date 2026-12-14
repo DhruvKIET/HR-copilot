@@ -10,6 +10,13 @@ Region = Literal["IN", "US", "SG", "UK", "DE", "FR", "NL", "CA", "AU", "JP", "AE
 NON_GLOBAL_REGION = Literal["IN", "US", "SG", "UK", "DE", "FR", "NL", "CA", "AU", "JP", "AE", "BR", "ZA", "PH"]
 
 
+def _bcrypt_safe_password(value: str) -> str:
+    """bcrypt only consumes 72 bytes; reject longer inputs instead of truncating."""
+    if len(value.encode("utf-8")) > 72:
+        raise ValueError("Password must be at most 72 bytes.")
+    return value
+
+
 # --------------------------------------------------------------------------- users
 class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -36,6 +43,11 @@ class LoginRequest(BaseModel):
             raise ValueError("Enter a valid email address.")
         return value
 
+    @field_validator("password")
+    @classmethod
+    def _password_length(cls, value: str) -> str:
+        return _bcrypt_safe_password(value)
+
 
 class RegisterRequest(BaseModel):
     name: str = Field(min_length=2, max_length=120)
@@ -57,12 +69,17 @@ class RegisterRequest(BaseModel):
     def _clean_text(cls, value: str) -> str:
         return " ".join(value.split())
 
+    @field_validator("password")
+    @classmethod
+    def _password_length(cls, value: str) -> str:
+        return _bcrypt_safe_password(value)
+
 
 class UserCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=8, max_length=256)
-    role: Role
+    role: Role = "employee"
     region: Region
     department: str = Field(default="General", min_length=2, max_length=80)
     tenure_months: int = Field(default=0, ge=0, le=720)
@@ -75,6 +92,11 @@ class UserCreate(BaseModel):
             raise ValueError("Enter a valid email address.")
         return value
 
+    @field_validator("password")
+    @classmethod
+    def _password_length(cls, value: str) -> str:
+        return _bcrypt_safe_password(value)
+
 
 class UserUpdate(BaseModel):
     role: Role | None = None
@@ -84,10 +106,18 @@ class UserUpdate(BaseModel):
 
 
 class TokenOut(BaseModel):
-    access_token: str
+    """Login response.
+
+    ``access_token`` is returned for non-browser API clients. Browsers also get
+    an HttpOnly session cookie plus a readable CSRF token; the UI never stores
+    the access token in localStorage.
+    """
+
+    access_token: str = ""
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
     user: UserOut
+    csrf_token: str | None = None
 
 
 # ----------------------------------------------------------------------- citations
@@ -162,6 +192,14 @@ class TraceOut(BaseModel):
     status: str
     decision: str
     decision_reason: str
+    source: str = "internal"
+    topic_classification: str = "hr"
+    topic_confidence: float = 0.0
+    topic_reason: str = ""
+    guardrail_action: str = "allow"
+    security_flags: list[str] = Field(default_factory=list)
+    conversation_id: str | None = None
+    message_id: str | None = None
     sufficiency_score: float
     coverage: float
     confidence: float
@@ -193,6 +231,9 @@ class TraceListItem(BaseModel):
     topic: str
     status: str
     decision: str
+    source: str = "internal"
+    topic_classification: str = "hr"
+    conversation_id: str | None = None
     sufficiency_score: float
     threshold_used: float
     web_used: bool
@@ -203,6 +244,7 @@ class TraceListItem(BaseModel):
 # -------------------------------------------------------------------------- chat
 class ChatRequest(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
+    conversation_id: str | None = Field(default=None, max_length=36)
 
     @field_validator("question")
     @classmethod
@@ -217,6 +259,10 @@ class ChatResponse(BaseModel):
     trace_id: str
     status: str
     answer: str
+    # Additive, stable response contract. Existing fields remain unchanged.
+    source: str = "internal"
+    query: str = ""
+    trace: list[TraceEventOut] = Field(default_factory=list)
     citations: list[CitationOut] = Field(default_factory=list)
     web_citations: list[WebCitationOut] = Field(default_factory=list)
     sufficiency: SufficiencyOut
@@ -227,6 +273,13 @@ class ChatResponse(BaseModel):
     escalation: "EscalationOut | None" = None
     warnings: list[str] = Field(default_factory=list)
     clarification: str | None = None
+    topic_classification: str | None = None
+    topic_confidence: float | None = None
+    topic_reason: str | None = None
+    guardrail_action: str | None = None
+    security_flags: list[str] = Field(default_factory=list)
+    conversation_id: str | None = None
+    message_id: str | None = None
     demo_notice: str = "Synthetic demo content — not a real employer policy."
 
 
@@ -323,6 +376,85 @@ class FeedbackRequest(BaseModel):
 class FeedbackOut(BaseModel):
     ok: bool
     trace_id: str
+
+
+# ------------------------------------------------------------------ conversations
+class MessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    conversation_id: str
+    role: Literal["user", "assistant"]
+    content: str
+    status: str
+    source: str | None = None
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+    web_citations: list[dict[str, Any]] = Field(default_factory=list)
+    trace_id: str | None = None
+    meta: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ConversationSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    status: str
+    created_at: datetime
+    updated_at: datetime
+    message_count: int = 0
+    last_message_preview: str | None = None
+
+
+class ConversationDetail(ConversationSummary):
+    messages: list[MessageOut] = Field(default_factory=list)
+
+
+class ConversationCreate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+
+
+class ConversationUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    status: Literal["active", "archived"] | None = None
+
+
+class ConversationListOut(BaseModel):
+    conversations: list[ConversationSummary] = Field(default_factory=list)
+
+
+# ------------------------------------------------------------------------- audit
+class AuditEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    created_at: datetime
+    actor_user_id: str | None = None
+    event_type: str
+    outcome: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+# --------------------------------------------------------------------- executive
+class ExecutiveSummaryOut(BaseModel):
+    """Aggregate-only executive view. Never contains individual questions/cases."""
+
+    generated_at: datetime
+    total_questions: int
+    answered: int
+    escalated: int
+    refused: int
+    other: int
+    answered_rate: float
+    avg_sufficiency: float
+    avg_latency_ms: float
+    by_status: dict[str, int] = Field(default_factory=dict)
+    by_topic: dict[str, int] = Field(default_factory=dict)
+    escalations_by_category: dict[str, int] = Field(default_factory=dict)
+    escalations_by_status: dict[str, int] = Field(default_factory=dict)
+    active_documents: int = 0
+    active_users: int = 0
 
 
 # ------------------------------------------------------------------------- misc

@@ -31,6 +31,9 @@ class User(Base):
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True, nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="0"
+    )
     role: Mapped[str] = mapped_column(String(20), nullable=False)  # employee | admin | hr_admin | ceo
     region: Mapped[str] = mapped_column(String(12), nullable=False)  # IN | US | SG | GLOBAL
     department: Mapped[str] = mapped_column(String(80), nullable=False, default="General")
@@ -112,6 +115,16 @@ class Trace(Base):
     intent: Mapped[str] = mapped_column(String(40), nullable=False, default="information")
     detected_region: Mapped[str | None] = mapped_column(String(12), nullable=True)
 
+    # Additive guardrail/response metadata. Operational only: never prompts or secrets.
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="internal")
+    topic_classification: Mapped[str] = mapped_column(String(16), nullable=False, default="hr")
+    topic_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    topic_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    guardrail_action: Mapped[str] = mapped_column(String(24), nullable=False, default="allow")
+    security_flags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     decision: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     decision_reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -172,3 +185,59 @@ class Setting(Base):
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_user_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(160), nullable=False, default="New chat")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False, index=True
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    messages: Mapped[list["Message"]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="Message.created_at",
+    )
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)  # user | assistant
+    content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="complete")
+    source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    citations: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    web_citations: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    trace_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    # Metadata is safe, non-secret operational data only.
+    meta: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+    actor_user_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    outcome: Mapped[str] = mapped_column(String(24), nullable=False, default="ok", index=True)
+    # Safe detail only. Passwords, tokens and secret values must never be stored.
+    detail: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
