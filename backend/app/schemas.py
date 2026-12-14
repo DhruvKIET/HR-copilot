@@ -55,6 +55,7 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=8, max_length=256)
     region: NON_GLOBAL_REGION
     department: str = Field(default="General", min_length=2, max_length=80)
+    invite_code: str | None = Field(default=None, max_length=128)
 
     @field_validator("email")
     @classmethod
@@ -470,6 +471,8 @@ class HealthOut(BaseModel):
     demo_mode: bool
     threshold: float
     providers: dict[str, Any]
+    registration_enabled: bool = False
+    registration_requires_invite: bool = False
 
 
 class TraceSummaryOut(BaseModel):

@@ -33,7 +33,8 @@ def test_login_me_and_logout(client):
     assert client.get("/api/auth/me", headers=headers).status_code == 401
 
 
-def test_self_registration_is_disabled_by_default(client):
+def test_self_registration_can_be_disabled(client, monkeypatch):
+    monkeypatch.setattr(settings, "allow_self_registration", False)
     response = client.post(
         "/api/auth/register",
         json={
@@ -47,6 +48,35 @@ def test_self_registration_is_disabled_by_default(client):
     )
     assert response.status_code == 403
     assert "disabled" in response.json()["detail"].lower()
+
+
+def test_health_exposes_registration_flags(client):
+    body = client.get("/api/health").json()
+    assert body["registration_enabled"] is True
+    assert body["registration_requires_invite"] is False
+
+
+def test_registration_invite_code_is_enforced(client, monkeypatch):
+    monkeypatch.setattr(settings, "allow_self_registration", True)
+    monkeypatch.setattr(settings, "registration_invite_code", "INVITE-123")
+
+    payload = {
+        "name": "Invited Hire",
+        "email": _email("invited.hire"),
+        "password": "Secret123!",
+        "region": "US",
+        "department": "Support",
+    }
+    missing = client.post("/api/auth/register", json=payload)
+    assert missing.status_code == 403
+    assert "invite code" in missing.json()["detail"].lower()
+
+    wrong = client.post("/api/auth/register", json={**payload, "invite_code": "wrong"})
+    assert wrong.status_code == 403
+
+    accepted = client.post("/api/auth/register", json={**payload, "invite_code": "INVITE-123"})
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["user"]["role"] == "employee"
 
 
 def test_registration_always_forces_employee_role(client, monkeypatch):
@@ -67,6 +97,9 @@ def test_registration_always_forces_employee_role(client, monkeypatch):
     body = response.json()
     assert body["user"]["role"] == "employee"
     assert body["user"]["region"] == "US"
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["email"] == email
 
     duplicate = client.post(
         "/api/auth/register",

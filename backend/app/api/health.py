@@ -42,6 +42,8 @@ def health(db: Session = Depends(get_db)) -> HealthOut:
         users=users,
         demo_mode=settings.llm_provider == "demo",
         threshold=runtime.sufficiency_threshold,
+        registration_enabled=settings.allow_self_registration,
+        registration_requires_invite=bool(settings.registration_invite_code.strip()),
         providers={
             "llm": {"name": llm.name, "available": llm.available, "mode": settings.llm_provider},
             "embeddings": {

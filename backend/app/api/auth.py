@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -193,6 +194,18 @@ def register(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Self-registration is disabled. Ask an administrator to create your account.",
+        )
+    required_invite = settings.registration_invite_code.strip()
+    if required_invite and not hmac.compare_digest(payload.invite_code or "", required_invite):
+        record_event(
+            db,
+            "auth.register",
+            outcome="denied",
+            detail={"reason": "invalid_or_missing_invite_code"},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A valid invite code is required to create an account.",
         )
     email = normalize_email(payload.email)
     if db.execute(select(User).where(User.email == email)).scalar_one_or_none():

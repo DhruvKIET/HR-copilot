@@ -41,9 +41,10 @@ class Settings(BaseSettings):
     # Authentication. The demo identity header is intentionally disabled by
     # default and exists only for the seeded offline demo/test harness.
     allow_demo_identity_header: bool = False
-    # Public self-registration is disabled by default. Accounts are created by
-    # an administrator (or the bootstrap CLI/env flow) and default to Employee.
-    allow_self_registration: bool = False
+    # Login-page account creation. New accounts are always Employees; an Admin
+    # can promote them later. Set an invite code to restrict who may sign up.
+    allow_self_registration: bool = True
+    registration_invite_code: str = ""
     auth_session_hours: float = 12.0
     session_cookie_name: str = "hr_copilot_session"
     csrf_cookie_name: str = "hr_copilot_csrf"

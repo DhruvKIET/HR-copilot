@@ -361,18 +361,21 @@ embeddings.
 
 ### Identity and session lifecycle
 
-1. `POST /api/auth/login` normalises the email, checks the in-process lockout
+1. `POST /api/auth/register` (login-page **Create account**) creates
+   **Employee-only** accounts and signs the user in. `REGISTRATION_INVITE_CODE`
+   optionally gates signup; `ALLOW_SELF_REGISTRATION=false` disables it.
+2. `POST /api/auth/login` normalises the email, checks the in-process lockout
    window, verifies the bcrypt hash (or a legacy PBKDF2 hash, upgraded on
    success), rejects inactive accounts, and creates an `AuthSession` row.
-2. The raw session token is returned once in an **HttpOnly, SameSite=Lax**
+3. The raw session token is returned once in an **HttpOnly, SameSite=Lax**
    cookie. Only `sha256(token)` is stored, so a database read does not yield a
    usable credential. The separate CSRF cookie is readable by the SPA.
-3. `get_current_user` resolves the bearer header first, then the cookie. For
+4. `get_current_user` resolves the bearer header first, then the cookie. For
    cookie-authenticated unsafe methods it enforces the double-submit CSRF check
    (`X-CSRF-Token` must equal the CSRF cookie).
-4. Expired sessions and inactive users return 401. Logout deletes the session
+5. Expired sessions and inactive users return 401. Logout deletes the session
    row and clears both cookies.
-5. The bearer token is only returned to clients that send
+6. The bearer token is only returned to clients that send
    `X-Auth-Mode: bearer`; browser JavaScript never receives it.
 
 `X-Employee-Id` is an opt-in demo fallback (`ALLOW_DEMO_IDENTITY_HEADER`). When

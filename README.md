@@ -132,6 +132,8 @@ npm run build      # production build in frontend\dist
 
 ### UI screens
 
+- **Login** — sign in or **Create account** (name, work email, region,
+  department, password, optional invite code). New accounts are Employees.
 - **Ask Copilot** — role-aware chat with a **New chat** button, owner-scoped
   history sidebar, past-conversation loading (messages, citations and traces),
   status badge, sufficiency meter with threshold marker, inline `[n]` markers,
@@ -155,11 +157,12 @@ npm run build      # production build in frontend\dist
 
 ## 3. Accounts and demo identities
 
-Accounts are created by an administrator (or by the one-time bootstrap
-variables below). Public self-registration is **off by default**
-(`ALLOW_SELF_REGISTRATION=false`), and if enabled it can only create an
-Employee. Passwords are stored as bcrypt hashes; legacy hashes are upgraded on
-the next successful login.
+Accounts can be created from the login page (**Create account**) or by an
+administrator. New accounts are **always Employees** and are scoped to the region
+chosen at signup; an Admin can change the role later. Set
+`REGISTRATION_INVITE_CODE` to require an invite code, or set
+`ALLOW_SELF_REGISTRATION=false` to disable signup entirely. Seeded demo data
+also creates the accounts above.
 
 | ID | Name | Role | Region | Department | Tenure | Email |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -302,7 +305,7 @@ session cookie set by login and echo the readable CSRF cookie in
 | `POST` | `/auth/login` | Public | Create a server-side session; generic 401 on failure |
 | `POST` | `/auth/logout` | Authenticated | Revoke the session and clear cookies |
 | `GET` | `/auth/me` | Authenticated | Current user, role and region |
-| `POST` | `/auth/register` | Disabled by default | Only when enabled; always creates an Employee |
+| `POST` | `/auth/register` | Public when enabled | Create an Employee account; optional invite code; auto sign-in |
 | `GET` | `/users` | Admin | List accounts |
 | `POST` | `/users` | Admin | Create an account (role chosen by admin) |
 | `PATCH` | `/users/{id}` | Admin | Update role/region/active state; last-admin guard |
@@ -375,7 +378,8 @@ Copy `.env.example` to `.env`; all values are optional.
 | `SEED_DEMO_DATA` | `true` | Seed users/documents on startup |
 | `DATABASE_URL` | SQLite | Any SQLAlchemy URL; SQLite is the demo default |
 | `MAX_UPLOAD_MB` | `8` | Upload size limit |
-| `ALLOW_SELF_REGISTRATION` | `false` | Public registration; when on, creates Employees only |
+| `ALLOW_SELF_REGISTRATION` | `true` | Login-page signup; always creates Employees only |
+| `REGISTRATION_INVITE_CODE` | empty | When set, signup requires this invite code |
 | `AUTH_SESSION_HOURS` | `12` | Server-side session lifetime |
 | `SESSION_COOKIE_NAME` / `CSRF_COOKIE_NAME` | `hr_copilot_session` / `hr_copilot_csrf` | Cookie names |
 | `COOKIE_SECURE` | production-aware | Force `Secure` cookies; defaults to true when `ENVIRONMENT=production` |
@@ -411,13 +415,14 @@ These are real results from this workspace, not placeholders.
 
 | Check | Result |
 | --- | --- |
-| `pytest tests -q` | **56 passed** |
+| `pytest tests -q` | **58 passed** |
 | `eval/run_eval.py` | **9/9 scenarios, 46/46 checks passed**, exit code 0 |
 | Seeded corpus | **10 documents, 83 chunks, 6 demo users** |
 | Live HTTP smoke test | All nine scenarios behaved as expected; SPA root and deep links (`/documents`) returned the built bundle |
 | Frontend production build | `tsc --noEmit && vite build` succeeded |
 
 The test suite covers: health/seed, authentication and session lifecycle,
+login-page registration (Employee-only), invite-code enforcement,
 cookie/CSRF enforcement, login lockout, RBAC and privilege escalation, last-admin
 protection, CEO aggregate-only access, conversation ownership and persistence,
 sufficient answer + citations, insufficient evidence, threshold guardrail,
@@ -449,7 +454,7 @@ D:\agenticAI_Team
 │  │  │                       # escalation, orchestrator, bootstrap, seed
 │  │  ├─ db.py / models.py / schemas.py / main.py
 │  ├─ demo_docs/              # 10 synthetic policies
-│  ├─ tests/                  # pytest suite (56 tests)
+│  ├─ tests/                  # pytest suite (58 tests)
 │  ├─ eval/run_eval.py        # golden-set evaluation (9 scenarios / 46 checks)
 │  ├─ data/                   # SQLite DB and uploads (gitignored)
 │  └─ requirements.txt
@@ -550,6 +555,10 @@ D:\agenticAI_Team
 - `X-Employee-Id` is disabled by default and is **not authentication**; enabling
   it bypasses passwords and CSRF and is only for local demos/eval.
 - There is no SSO/OIDC, MFA, email verification or password-reset flow.
+- Login-page signup is enabled by default and creates Employee accounts only.
+  Set `REGISTRATION_INVITE_CODE` to require an invite, or
+  `ALLOW_SELF_REGISTRATION=false` to disable it; production should also add
+  CAPTCHA/abuse controls and email verification.
 - All seeded policies are synthetic; the app is not legal or HR advice.
 - The local embedder is lexical (signed word/character hashing), not semantic.
 - The sufficiency score is a transparent heuristic, not a calibrated probability.

@@ -67,6 +67,7 @@ export interface RegisterPayload {
   password: string;
   region: Exclude<Region, "GLOBAL">;
   department: string;
+  invite_code?: string;
 }
 
 export interface Citation {
@@ -351,6 +352,8 @@ export interface Health {
   demo_mode: boolean;
   threshold: number;
   providers: Record<string, { name: string; available: boolean; mode: string }>;
+  registration_enabled: boolean;
+  registration_requires_invite: boolean;
 }
 
 export class ApiError extends Error {
