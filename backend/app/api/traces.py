@@ -23,9 +23,9 @@ router = APIRouter(tags=["traces"])
 
 
 def _scope(query, user: User):
-    if user.role == "hr_admin":
+    if user.role in {"hr_admin", "ceo"}:
         return query
-    if user.role == "manager":
+    if user.role == "admin":
         return query.where(
             or_(
                 Trace.user_id == user.id,
@@ -119,7 +119,7 @@ def trace_summary(
         avg_sufficiency=round(suff_total / total, 4) if total else 0.0,
         avg_latency_ms=round(latency_total / total, 1) if total else 0.0,
     )
-    escalations = escalation_counts(db) if user.role == "hr_admin" else {}
+    escalations = escalation_counts(db) if user.role in {"hr_admin", "ceo"} else {}
     return AuditSummaryOut(traces=summary, escalations=escalations)
 
 

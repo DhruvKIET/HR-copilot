@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..core.config import DEMO_DOCS_DIR
 from ..models import Document, User
+from .auth import DEMO_PASSWORD, hash_password
 from .embeddings import get_embedder
 from .ingestion import ingest_document, reindex_document
 from .settings_store import ensure_settings, get_runtime
@@ -17,6 +18,7 @@ DEMO_USERS: list[dict] = [
     {
         "id": "u-1001",
         "name": "Aarav Sharma",
+        "email": "aarav.sharma@example.com",
         "role": "employee",
         "region": "IN",
         "department": "Engineering",
@@ -25,7 +27,8 @@ DEMO_USERS: list[dict] = [
     {
         "id": "u-2001",
         "name": "Maya Iyer",
-        "role": "manager",
+        "email": "maya.iyer@example.com",
+        "role": "admin",
         "region": "IN",
         "department": "Engineering",
         "tenure_months": 60,
@@ -33,14 +36,25 @@ DEMO_USERS: list[dict] = [
     {
         "id": "u-3001",
         "name": "Priya Nair",
+        "email": "priya.nair@example.com",
         "role": "hr_admin",
         "region": "IN",
         "department": "People Ops",
         "tenure_months": 84,
     },
     {
+        "id": "u-4001",
+        "name": "Rohan Mehta",
+        "email": "rohan.mehta@example.com",
+        "role": "ceo",
+        "region": "GLOBAL",
+        "department": "Executive Office",
+        "tenure_months": 120,
+    },
+    {
         "id": "u-1002",
         "name": "John Carter",
+        "email": "john.carter@example.com",
         "role": "employee",
         "region": "US",
         "department": "Sales",
@@ -49,6 +63,7 @@ DEMO_USERS: list[dict] = [
     {
         "id": "u-1003",
         "name": "Wei Chen",
+        "email": "wei.chen@example.com",
         "role": "employee",
         "region": "SG",
         "department": "Finance",
@@ -57,6 +72,7 @@ DEMO_USERS: list[dict] = [
     {
         "id": "u-1004",
         "name": "Lena Fischer",
+        "email": "lena.fischer@example.com",
         "role": "employee",
         "region": "UK",
         "department": "Marketing",
@@ -132,7 +148,7 @@ DEMO_DOCUMENTS: list[dict] = [
         "filename": "manager_people_handbook.md",
         "title": "Manager People Handbook (Restricted)",
         "region": "IN",
-        "access_role": "manager",
+        "access_role": "admin",
         "version": "1.2",
         "effective_date": date(2025, 3, 1),
         "note": "Manager-only compensation and people-management guidance.",
@@ -166,11 +182,31 @@ def seed_demo_data(db: Session) -> dict[str, int]:
     created_documents = 0
     reindexed = 0
 
-    if (db.execute(select(func.count(User.id))).scalar_one() or 0) == 0:
-        for spec in DEMO_USERS:
-            db.add(User(**spec))
+    for spec in DEMO_USERS:
+        existing_user = db.get(User, spec["id"])
+        if existing_user is None:
+            db.add(
+                User(
+                    **spec,
+                    password_hash=hash_password(DEMO_PASSWORD),
+                    is_active=True,
+                )
+            )
             created_users += 1
-        db.commit()
+            continue
+        changed = False
+        if not existing_user.email:
+            existing_user.email = spec.get("email")
+            changed = True
+        if not existing_user.password_hash:
+            existing_user.password_hash = hash_password(DEMO_PASSWORD)
+            changed = True
+        if existing_user.role == "manager":
+            existing_user.role = "admin"
+            changed = True
+        if changed:
+            db.add(existing_user)
+    db.commit()
 
     existing = db.execute(select(func.count(Document.id))).scalar_one() or 0
     runtime = get_runtime(db)

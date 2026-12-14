@@ -83,7 +83,11 @@ def _authority(evidence: list[Evidence], user: User, policy_region: str | None =
     weight_sum = 0.0
     for index, item in enumerate(evidence[:3]):
         weight = weights[index]
-        regional = 1.0 if item.region == region else 0.85  # global framework is a floor
+        regional = (
+            1.0
+            if user.role == "ceo" or item.region == region
+            else 0.85  # global framework is a floor
+        )
         score = regional * _freshness(item.effective_date)
         total += weight * score
         weight_sum += weight

@@ -3,7 +3,7 @@ import { api, formatDate, type Escalation } from "../api";
 import { InboxIcon } from "../components/Icons";
 import { TraceDrawer } from "../components/TraceDrawer";
 import { EmptyState, Skeleton } from "../components/ui";
-import { useDemo, useToast } from "../state";
+import { useAuth, useToast } from "../state";
 
 const STATUS_TONE: Record<string, string> = {
   pending: "amber",
@@ -22,8 +22,9 @@ const CATEGORY_TONE: Record<string, string> = {
 };
 
 export function EscalationsPage() {
-  const { user } = useDemo();
+  const { user } = useAuth();
   const { notify } = useToast();
+  const canManage = user?.role === "hr_admin";
   const [items, setItems] = useState<Escalation[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>("all");
@@ -36,7 +37,7 @@ export function EscalationsPage() {
     if (!user) return;
     setLoading(true);
     try {
-      setItems(await api.escalations(user.id));
+      setItems(await api.escalations());
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not load escalations.", "error");
     } finally {
@@ -53,7 +54,7 @@ export function EscalationsPage() {
     if (!user) return;
     setBusyId(id);
     try {
-      await api.updateEscalation(user.id, id, {
+      await api.updateEscalation(id, {
         status,
         resolution_note: resolutionNote,
         ...(status !== "pending" ? { assigned_to: user.name } : {}),
@@ -144,7 +145,9 @@ export function EscalationsPage() {
                 </div>
               )}
 
-              {resolveId === item.id ? (
+              {!canManage ? (
+                <p className="muted small">Read-only executive view. HR administrators manage this queue.</p>
+              ) : resolveId === item.id ? (
                 <div className="resolve-box">
                   <textarea
                     value={note}

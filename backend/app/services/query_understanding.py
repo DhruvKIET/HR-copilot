@@ -349,7 +349,11 @@ def analyze(question: str, user: User) -> QueryUnderstanding:
     detected = _detect_region(normalized)
     understanding.detected_region = detected
     effective_region = user.region
-    if detected_regions and any(region != effective_region for region in detected_regions):
+    if (
+        user.role != "ceo"
+        and detected_regions
+        and any(region != effective_region for region in detected_regions)
+    ):
         understanding.region_mismatch = True
         understanding.notes.append(
             f"Question references {detected} but this session is scoped to {effective_region}."

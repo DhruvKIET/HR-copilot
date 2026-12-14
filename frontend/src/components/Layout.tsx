@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { roleLabel } from "../api";
-import { useDemo } from "../state";
+import { useAuth } from "../state";
 import {
   ChatIcon,
   DocsIcon,
   InboxIcon,
+  LogoutIcon,
   MenuIcon,
   SettingsIcon,
   ShieldIcon,
@@ -16,12 +17,12 @@ const NAV = [
   { to: "/", label: "Ask Copilot", icon: ChatIcon, title: "Ask the HR Copilot" },
   { to: "/documents", label: "Documents", icon: DocsIcon, title: "Knowledge base" },
   { to: "/traces", label: "Traces", icon: TraceIcon, title: "Execution traces" },
-  { to: "/escalations", label: "Escalations", icon: InboxIcon, title: "HR review queue", hrOnly: true },
+  { to: "/escalations", label: "Escalations", icon: InboxIcon, title: "HR review queue", staffOnly: true },
   { to: "/settings", label: "Settings", icon: SettingsIcon, title: "Agent settings" },
 ];
 
 export function Layout() {
-  const { user, users, setUserId, health } = useDemo();
+  const { user, logout, health } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
 
@@ -46,7 +47,10 @@ export function Layout() {
         </div>
 
         <nav className="nav">
-          {NAV.filter((item) => !item.hrOnly || user?.role === "hr_admin").map((item) => {
+          {NAV.filter(
+            (item) =>
+              !item.staffOnly || user?.role === "hr_admin" || user?.role === "ceo",
+          ).map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -63,28 +67,32 @@ export function Layout() {
         </nav>
 
         <div className="sidebar-foot">
-          <label className="identity-label" htmlFor="demo-user">
-            Demo identity
-          </label>
-          <select
-            id="demo-user"
-            className="identity-select"
-            value={user?.id ?? ""}
-            onChange={(event) => setUserId(event.target.value)}
-          >
-            {users.map((person) => (
-              <option key={person.id} value={person.id}>
-                {person.name} — {roleLabel[person.role]} · {person.region}
-              </option>
-            ))}
-          </select>
+          {user && (
+            <div className="identity-card">
+              <div className="identity-avatar" aria-hidden="true">
+                {user.name
+                  .split(" ")
+                  .map((part) => part[0])
+                  .slice(0, 2)
+                  .join("")}
+              </div>
+              <div className="identity-text">
+                <strong>{user.name}</strong>
+                <span>{user.email}</span>
+              </div>
+            </div>
+          )}
           {user && (
             <div className="identity-meta">
               <span className={`role-pill role-${user.role}`}>{roleLabel[user.role]}</span>
+              <span>{user.region}</span>
               <span>{user.department}</span>
-              <span>{user.tenure_months} mo tenure</span>
             </div>
           )}
+          <button type="button" className="sidebar-signout" onClick={() => void logout()}>
+            <LogoutIcon size={16} />
+            Sign out
+          </button>
           <div className={`health-line ${healthy ? "healthy" : "unhealthy"}`}>
             <span className="health-dot" />
             {healthy ? `Online · ${health?.documents} docs · ${health?.chunks} chunks` : "API unavailable"}

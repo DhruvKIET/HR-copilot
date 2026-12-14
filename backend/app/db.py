@@ -31,10 +31,50 @@ if settings.resolved_database_url.startswith("sqlite"):
         cursor.close()
 
 
+def _migrate_sqlite_auth_schema() -> None:
+    """Add auth columns to an existing SQLite database without deleting it."""
+    if not settings.resolved_database_url.startswith("sqlite"):
+        return
+    with engine.begin() as connection:
+        columns = {
+            row[1]
+            for row in connection.exec_driver_sql("PRAGMA table_info(users)").fetchall()
+        }
+        if columns:
+            additions = {
+                "email": "VARCHAR(255)",
+                "password_hash": "VARCHAR(255)",
+                "is_active": "BOOLEAN NOT NULL DEFAULT 1",
+                "last_login_at": "DATETIME",
+            }
+            for name, ddl in additions.items():
+                if name not in columns:
+                    connection.exec_driver_sql(
+                        f"ALTER TABLE users ADD COLUMN {name} {ddl}"
+                    )
+            connection.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users(email)"
+            )
+            connection.exec_driver_sql(
+                "UPDATE users SET role = 'admin' WHERE role = 'manager'"
+            )
+            if "documents" in {
+                row[0]
+                for row in connection.exec_driver_sql(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }:
+                connection.exec_driver_sql(
+                    "UPDATE documents SET access_role = 'admin' "
+                    "WHERE access_role = 'manager'"
+                )
+
+
 def init_db() -> None:
     from . import models  # noqa: F401  (register mappers)
 
     Base.metadata.create_all(bind=engine)
+    _migrate_sqlite_auth_schema()
 
 
 def reset_db() -> None:

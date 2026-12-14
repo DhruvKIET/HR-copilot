@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { api, pct, type AppSettings } from "../api";
 import { ShieldIcon } from "../components/Icons";
 import { Skeleton } from "../components/ui";
-import { useDemo, useToast } from "../state";
+import { useAuth, useToast } from "../state";
 
 export function SettingsPage() {
-  const { user } = useDemo();
+  const { user } = useAuth();
   const { notify } = useToast();
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -34,7 +34,7 @@ export function SettingsPage() {
     let cancelled = false;
     setLoading(true);
     api
-      .settings(user.id)
+      .settings()
       .then((next) => {
         if (!cancelled) hydrate(next);
       })
@@ -58,7 +58,7 @@ export function SettingsPage() {
         .split(",")
         .map((item) => item.trim())
         .filter(Boolean);
-      const next = await api.updateSettings(user.id, {
+      const next = await api.updateSettings({
         sufficiency_threshold: threshold,
         min_coverage_for_answer: coverage,
         web_allowed_domains: domainList,

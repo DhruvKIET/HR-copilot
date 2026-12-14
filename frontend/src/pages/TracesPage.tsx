@@ -10,12 +10,12 @@ import {
 import { TraceIcon } from "../components/Icons";
 import { TraceDrawer } from "../components/TraceDrawer";
 import { EmptyState, Skeleton, StatusBadge } from "../components/ui";
-import { useDemo, useToast } from "../state";
+import { useAuth, useToast } from "../state";
 
 const PAGE_SIZE = 20;
 
 export function TracesPage() {
-  const { user } = useDemo();
+  const { user } = useAuth();
   const { notify } = useToast();
   const [summary, setSummary] = useState<AuditSummary | null>(null);
   const [traces, setTraces] = useState<TraceListItem[]>([]);
@@ -38,7 +38,7 @@ export function TracesPage() {
     if (role) params.role = role;
     if (region) params.region = region;
 
-    Promise.all([api.traceSummary(user.id), api.traces(user.id, params)])
+    Promise.all([api.traceSummary(), api.traces(params)])
       .then(([audit, rows]) => {
         if (cancelled) return;
         setSummary(audit);
@@ -67,8 +67,8 @@ export function TracesPage() {
             Every question persists its retrieved evidence, sufficiency score, decision, citation set and timing.
             {user?.role === "employee"
               ? " You can only see your own traces."
-              : user?.role === "manager"
-                ? " You can see your own traces and those of your department."
+              : user?.role === "admin"
+                ? " You can see traces for your region and department."
                 : " As HR admin you can audit every trace."}
           </p>
         </div>
@@ -95,7 +95,8 @@ export function TracesPage() {
           <select value={role} onChange={(event) => { setRole(event.target.value); setPage(0); }} aria-label="Filter by role">
             <option value="">All roles</option>
             <option value="employee">Employee</option>
-            <option value="manager">Manager</option>
+            <option value="admin">Admin</option>
+            <option value="ceo">CEO</option>
             <option value="hr_admin">HR admin</option>
           </select>
           <select value={region} onChange={(event) => { setRegion(event.target.value); setPage(0); }} aria-label="Filter by region">

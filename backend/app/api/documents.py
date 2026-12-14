@@ -27,11 +27,11 @@ VALID_REGIONS = {
     "IN", "US", "SG", "UK", "DE", "FR", "NL", "CA", "AU",
     "JP", "AE", "BR", "ZA", "PH", "GLOBAL",
 }
-VALID_ROLES = {"employee", "manager", "hr_admin"}
+VALID_ROLES = {"employee", "admin", "hr_admin", "ceo"}
 
 
 def _visible_documents(db: Session, user: User) -> list[Document]:
-    if user.role == "hr_admin":
+    if user.role in {"hr_admin", "ceo"}:
         query = (
             select(Document)
             .where(Document.region.in_(VALID_REGIONS))

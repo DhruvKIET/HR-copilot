@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 import numpy as np
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, true
 from sqlalchemy.orm import Session
 
 from ..models import Chunk, Document, User
@@ -15,7 +15,7 @@ from .query_understanding import LOCATION_TOKENS, QUERY_FILLER
 from .safety import looks_like_injection
 from .text_utils import content_tokens, match_key, match_keys, tokenize, LOW_SIGNAL
 
-ROLE_ORDER = {"employee": 0, "manager": 1, "hr_admin": 2}
+ROLE_ORDER = {"employee": 0, "admin": 1, "hr_admin": 2, "ceo": 3}
 RRF_K = 60
 MAX_CHUNKS_PER_DOCUMENT = 3
 
@@ -65,13 +65,22 @@ def allowed_roles(role: str) -> list[str]:
 
 
 def accessible_documents_clause(user: User, policy_region: str | None = None):
-    """RBAC + region scope, applied *before* any evidence reaches the LLM."""
+    """RBAC + region scope, applied *before* any evidence reaches the LLM.
+
+    CEO is the only global role: it can retrieve across every configured region.
+    Every other role is restricted to its own region plus the global floor.
+    """
     roles = allowed_roles(user.role)
     region = policy_region or user.region
+    region_clause = (
+        true()
+        if user.role == "ceo"
+        else or_(Document.region == region, Document.region == "GLOBAL")
+    )
     return and_(
         Document.status == "active",
         Document.access_role.in_(roles),
-        or_(Document.region == region, Document.region == "GLOBAL"),
+        region_clause,
         or_(Document.effective_date.is_(None), Document.effective_date <= date.today()),
     )
 

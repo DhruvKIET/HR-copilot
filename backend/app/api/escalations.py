@@ -15,7 +15,7 @@ router = APIRouter(tags=["escalations"])
 @router.get("/escalations", response_model=list[EscalationOut])
 def get_escalations(
     status: str | None = None,
-    user: User = Depends(require_roles("hr_admin")),
+    user: User = Depends(require_roles("hr_admin", "ceo")),
     db: Session = Depends(get_db),
 ) -> list[EscalationOut]:
     return [EscalationOut.model_validate(item) for item in list_escalations(db, status)]

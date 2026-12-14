@@ -8,27 +8,33 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, type DemoUser, type Health } from "./api";
+import {
+  api,
+  getToken,
+  setToken,
+  type Health,
+  type LoginPayload,
+  type RegisterPayload,
+  type User,
+} from "./api";
 
 /* ------------------------------------------------------------------ identity */
 
-interface DemoState {
-  users: DemoUser[];
-  user: DemoUser | null;
-  userId: string;
-  setUserId: (id: string) => void;
+interface AuthState {
+  user: User | null;
   health: Health | null;
   refreshHealth: () => Promise<void>;
+  login: (payload: LoginPayload) => Promise<void>;
+  register: (payload: RegisterPayload) => Promise<void>;
+  logout: () => Promise<void>;
   loading: boolean;
   error: string | null;
 }
 
-const DemoContext = createContext<DemoState | null>(null);
-const STORAGE_KEY = "hr-copilot.demo-user";
+const AuthContext = createContext<AuthState | null>(null);
 
-export function DemoProvider({ children }: { children: ReactNode }) {
-  const [users, setUsers] = useState<DemoUser[]>([]);
-  const [userId, setUserIdState] = useState<string>(() => localStorage.getItem(STORAGE_KEY) || "");
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -37,15 +43,18 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     (async () => {
       try {
-        const [people, healthStatus] = await Promise.all([api.users(), api.health()]);
-        if (cancelled) return;
-        setUsers(people);
-        setHealth(healthStatus);
-        if (people.length && !people.some((person) => person.id === userId)) {
-          setUserIdState(people[0].id);
+        const healthStatus = await api.health();
+        if (!cancelled) setHealth(healthStatus);
+        if (getToken()) {
+          try {
+            const current = await api.me();
+            if (!cancelled) setUser(current);
+          } catch {
+            setToken(null);
+          }
         }
       } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load demo users.");
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not reach the HR Copilot API.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -53,11 +62,31 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
-  const setUserId = useCallback((id: string) => {
-    setUserIdState(id);
-    localStorage.setItem(STORAGE_KEY, id);
+  const login = useCallback(async (payload: LoginPayload) => {
+    const result = await api.login(payload);
+    setToken(result.access_token);
+    setUser(result.user);
+    setError(null);
+  }, []);
+
+  const register = useCallback(async (payload: RegisterPayload) => {
+    const result = await api.register(payload);
+    setToken(result.access_token);
+    setUser(result.user);
+    setError(null);
+  }, []);
+
+  const logout = useCallback(async () => {
+    try {
+      if (getToken()) await api.logout();
+    } catch {
+      /* the local session is cleared even if the API is unreachable */
+    } finally {
+      setToken(null);
+      setUser(null);
+    }
   }, []);
 
   const refreshHealth = useCallback(async () => {
@@ -68,22 +97,17 @@ export function DemoProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const user = useMemo(
-    () => users.find((person) => person.id === userId) ?? users[0] ?? null,
-    [users, userId],
-  );
-
   const value = useMemo(
-    () => ({ users, user, userId: user?.id ?? userId, setUserId, health, refreshHealth, loading, error }),
-    [users, user, userId, setUserId, health, refreshHealth, loading, error],
+    () => ({ user, health, refreshHealth, login, register, logout, loading, error }),
+    [user, health, refreshHealth, login, register, logout, loading, error],
   );
 
-  return <DemoContext.Provider value={value}>{children}</DemoContext.Provider>;
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-export function useDemo(): DemoState {
-  const context = useContext(DemoContext);
-  if (!context) throw new Error("useDemo must be used inside DemoProvider");
+export function useAuth(): AuthState {
+  const context = useContext(AuthContext);
+  if (!context) throw new Error("useAuth must be used inside AuthProvider");
   return context;
 }
 

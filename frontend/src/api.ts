@@ -1,15 +1,71 @@
-/** Typed API client. Every authenticated call sends the demo identity header. */
+/** Typed API client. Every authenticated call sends a bearer session token. */
 
-export type Role = "employee" | "manager" | "hr_admin";
-export type Region = "IN" | "US" | "SG" | "UK" | "GLOBAL";
+export type Role = "employee" | "admin" | "hr_admin" | "ceo";
+export type Region =
+  | "IN"
+  | "US"
+  | "SG"
+  | "UK"
+  | "DE"
+  | "FR"
+  | "NL"
+  | "CA"
+  | "AU"
+  | "JP"
+  | "AE"
+  | "BR"
+  | "ZA"
+  | "PH"
+  | "GLOBAL";
 
-export interface DemoUser {
+export const REGIONS: Region[] = [
+  "IN",
+  "US",
+  "SG",
+  "UK",
+  "DE",
+  "FR",
+  "NL",
+  "CA",
+  "AU",
+  "JP",
+  "AE",
+  "BR",
+  "ZA",
+  "PH",
+  "GLOBAL",
+];
+
+export interface User {
   id: string;
   name: string;
+  email: string | null;
   role: Role;
   region: Region;
   department: string;
   tenure_months: number;
+  is_active: boolean;
+  last_login_at: string | null;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: "bearer";
+  expires_in: number;
+  user: User;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface RegisterPayload {
+  name: string;
+  email: string;
+  password: string;
+  region: Exclude<Region, "GLOBAL">;
+  department: string;
 }
 
 export interface Citation {
@@ -232,14 +288,21 @@ export class ApiError extends Error {
 }
 
 const BASE = import.meta.env.VITE_API_BASE ?? "";
+const TOKEN_KEY = "hr-copilot.session-token";
 
-async function request<T>(
-  path: string,
-  employeeId: string | null,
-  init: RequestInit = {},
-): Promise<T> {
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string | null): void {
+  if (token) localStorage.setItem(TOKEN_KEY, token);
+  else localStorage.removeItem(TOKEN_KEY);
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
-  if (employeeId) headers.set("X-Employee-Id", employeeId);
+  const token = getToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
@@ -253,6 +316,7 @@ async function request<T>(
     } catch {
       /* non-JSON error body */
     }
+    if (response.status === 401) setToken(null);
     throw new ApiError(detail, response.status);
   }
   if (response.status === 204) return undefined as T;
@@ -260,66 +324,76 @@ async function request<T>(
 }
 
 export const api = {
-  users: () => request<DemoUser[]>("/api/users", null),
-  health: () => request<Health>("/api/health", null),
+  health: () => request<Health>("/api/health"),
 
-  chat: (employeeId: string, question: string) =>
-    request<ChatResponse>("/api/chat", employeeId, {
+  login: (payload: LoginPayload) =>
+    request<AuthResponse>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  register: (payload: RegisterPayload) =>
+    request<AuthResponse>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  me: () => request<User>("/api/auth/me"),
+  logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+
+  users: () => request<User[]>("/api/users"),
+
+  chat: (question: string) =>
+    request<ChatResponse>("/api/chat", {
       method: "POST",
       body: JSON.stringify({ question }),
     }),
-  chatHistory: (employeeId: string) =>
-    request<Trace[]>("/api/chat/history", employeeId),
-  hideChatHistory: (employeeId: string, traceId: string) =>
-    request<void>(`/api/chat/history/${traceId}`, employeeId, { method: "DELETE" }),
-  feedback: (employeeId: string, traceId: string, helpful: boolean, comment?: string) =>
-    request<{ ok: boolean; trace_id: string }>("/api/feedback", employeeId, {
+  chatHistory: () => request<Trace[]>("/api/chat/history"),
+  hideChatHistory: (traceId: string) =>
+    request<void>(`/api/chat/history/${traceId}`, { method: "DELETE" }),
+  feedback: (traceId: string, helpful: boolean, comment?: string) =>
+    request<{ ok: boolean; trace_id: string }>("/api/feedback", {
       method: "POST",
       body: JSON.stringify({ trace_id: traceId, helpful, comment }),
     }),
 
-  documents: (employeeId: string) => request<DocumentRecord[]>("/api/documents", employeeId),
-  uploadDocument: (employeeId: string, form: FormData) =>
-    request<DocumentRecord>("/api/documents/upload", employeeId, { method: "POST", body: form }),
-  reindexDocument: (employeeId: string, id: string) =>
-    request<DocumentRecord>(`/api/documents/${id}/reindex`, employeeId, { method: "POST" }),
+  documents: () => request<DocumentRecord[]>("/api/documents"),
+  uploadDocument: (form: FormData) =>
+    request<DocumentRecord>("/api/documents/upload", { method: "POST", body: form }),
+  reindexDocument: (id: string) =>
+    request<DocumentRecord>(`/api/documents/${id}/reindex`, { method: "POST" }),
   updateDocument: (
-    employeeId: string,
     id: string,
     patch: Partial<Pick<DocumentRecord, "title" | "status" | "version" | "effective_date" | "region" | "access_role">>,
   ) =>
-    request<DocumentRecord>(`/api/documents/${id}`, employeeId, {
+    request<DocumentRecord>(`/api/documents/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
-  deleteDocument: (employeeId: string, id: string) =>
-    request<{ ok: boolean; id: string }>(`/api/documents/${id}`, employeeId, { method: "DELETE" }),
+  deleteDocument: (id: string) =>
+    request<{ ok: boolean; id: string }>(`/api/documents/${id}`, { method: "DELETE" }),
 
-  traces: (employeeId: string, params: Record<string, string> = {}) => {
+  traces: (params: Record<string, string> = {}) => {
     const query = new URLSearchParams(params).toString();
-    return request<TraceListItem[]>(`/api/traces${query ? `?${query}` : ""}`, employeeId);
+    return request<TraceListItem[]>(`/api/traces${query ? `?${query}` : ""}`);
   },
-  traceSummary: (employeeId: string) => request<AuditSummary>("/api/traces/summary", employeeId),
-  trace: (employeeId: string, traceId: string) => request<Trace>(`/api/traces/${traceId}`, employeeId),
+  traceSummary: () => request<AuditSummary>("/api/traces/summary"),
+  trace: (traceId: string) => request<Trace>(`/api/traces/${traceId}`),
 
-  escalations: (employeeId: string, status?: string) =>
-    request<Escalation[]>(`/api/escalations${status ? `?status=${status}` : ""}`, employeeId),
+  escalations: (status?: string) =>
+    request<Escalation[]>(`/api/escalations${status ? `?status=${status}` : ""}`),
   updateEscalation: (
-    employeeId: string,
     id: string,
     patch: { status: "pending" | "in_review" | "resolved"; resolution_note?: string; assigned_to?: string },
   ) =>
-    request<Escalation>(`/api/escalations/${id}`, employeeId, {
+    request<Escalation>(`/api/escalations/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
 
-  settings: (employeeId: string) => request<AppSettings>("/api/settings", employeeId),
+  settings: () => request<AppSettings>("/api/settings"),
   updateSettings: (
-    employeeId: string,
     patch: Partial<Pick<AppSettings, "sufficiency_threshold" | "min_coverage_for_answer" | "web_allowed_domains" | "sensitive_escalation_enabled" | "pii_redaction_enabled">>,
   ) =>
-    request<AppSettings>("/api/settings", employeeId, {
+    request<AppSettings>("/api/settings", {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
@@ -327,8 +401,9 @@ export const api = {
 
 export const roleLabel: Record<Role, string> = {
   employee: "Employee",
-  manager: "Manager",
+  admin: "Admin",
   hr_admin: "HR Admin",
+  ceo: "CEO",
 };
 
 export const statusLabel: Record<string, string> = {

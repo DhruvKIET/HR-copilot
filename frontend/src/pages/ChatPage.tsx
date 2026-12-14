@@ -4,7 +4,7 @@ import { CitationCard, WebCitationCard } from "../components/CitationCard";
 import { TraceDrawer } from "../components/TraceDrawer";
 import { AlertIcon, SendIcon, SparkIcon, ThumbDownIcon, ThumbUpIcon, TraceIcon, TrashIcon } from "../components/Icons";
 import { CitedText, EmptyState, ScoreMeter, Skeleton, StatusBadge } from "../components/ui";
-import { useDemo, useToast } from "../state";
+import { useAuth, useToast } from "../state";
 
 interface Message {
   id: string;
@@ -64,7 +64,7 @@ const BASE_SAMPLES = [
 ];
 
 export function ChatPage() {
-  const { user, health } = useDemo();
+  const { user, health } = useAuth();
   const { notify } = useToast();
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
@@ -88,7 +88,7 @@ export function ChatPage() {
     let cancelled = false;
     setMessages([]);
     setHistoryLoading(true);
-    api.chatHistory(user.id)
+    api.chatHistory()
       .then((history) => {
         if (cancelled) return;
         setMessages(history.flatMap((trace) => {
@@ -133,7 +133,7 @@ export function ChatPage() {
     setMessages((current) => [...current, { id: questionId, role: "user", text: trimmed }]);
     setPending(true);
     try {
-      const response = await api.chat(user.id, trimmed);
+      const response = await api.chat(trimmed);
       setMessages((current) => [
         ...current.map((message) => message.id === questionId ? { ...message, historyId: response.trace_id } : message),
         { id: crypto.randomUUID(), role: "assistant", response, feedback: null, historyId: response.trace_id },
@@ -153,7 +153,7 @@ export function ChatPage() {
   async function rate(id: string, response: ChatResponse, helpful: boolean) {
     if (!user) return;
     try {
-      await api.feedback(user.id, response.trace_id, helpful);
+      await api.feedback(response.trace_id, helpful);
       setMessages((current) =>
         current.map((message) => (message.id === id ? { ...message, feedback: helpful } : message)),
       );
@@ -167,7 +167,7 @@ export function ChatPage() {
     if (!user || deletingHistoryId) return;
     setDeletingHistoryId(traceIdToHide);
     try {
-      await api.hideChatHistory(user.id, traceIdToHide);
+      await api.hideChatHistory(traceIdToHide);
       setMessages((current) => current.filter((message) => message.historyId !== traceIdToHide));
       notify("Removed from chat history. Audit records are retained.", "success");
     } catch (error) {
@@ -188,7 +188,7 @@ export function ChatPage() {
           </span>
           <h2>Grounded answers, not guesses.</h2>
           <p>
-            The copilot searches only documents permitted for your role within India, scores whether the
+            The copilot searches only documents permitted for your role in your permitted regions, scores whether the
             evidence is sufficient, and refuses to answer below the guardrail. Every step is traced.
           </p>
         </div>
@@ -226,7 +226,7 @@ export function ChatPage() {
           icon={<SparkIcon size={26} />}
           title={`Ask as ${user ? `${user.name} (${roleLabel[user.role]} · ${user.region})` : "a demo user"}`}
         >
-          Try a policy question. Use the identity picker to switch roles; policy answers remain scoped to India.
+          Try a policy question. Answers are scoped to your role and region by the signed-in account.
         </EmptyState>
       )}
 

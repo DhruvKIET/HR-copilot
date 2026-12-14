@@ -6,25 +6,19 @@ import { EmptyState, Skeleton } from "./components/ui";
 import { ChatPage } from "./pages/ChatPage";
 import { DocumentsPage } from "./pages/DocumentsPage";
 import { EscalationsPage } from "./pages/EscalationsPage";
+import { LoginPage } from "./pages/LoginPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TracesPage } from "./pages/TracesPage";
-import { DemoProvider, ToastProvider, useDemo } from "./state";
+import { AuthProvider, ToastProvider, useAuth } from "./state";
 
-function RequireHr({ children }: { children: ReactNode }) {
-  const { user, loading } = useDemo();
-  if (loading) {
+function RequireRole({ roles, children }: { roles: string[]; children: ReactNode }) {
+  const { user } = useAuth();
+  if (!user || !roles.includes(user.role)) {
     return (
       <div className="page">
-        <div className="panel"><Skeleton lines={6} /></div>
-      </div>
-    );
-  }
-  if (user?.role !== "hr_admin") {
-    return (
-      <div className="page">
-        <EmptyState icon={<ShieldIcon size={26} />} title="HR admins only">
-          The review queue contains sensitive employee questions. Switch the demo identity to Priya Nair
-          (HR Admin) in the sidebar to continue.
+        <EmptyState icon={<ShieldIcon size={26} />} title="Restricted workspace">
+          This area is limited to HR administrators and the executive office. Your current role is{" "}
+          {user?.role.replace("_", " ") ?? "unknown"}.
         </EmptyState>
       </div>
     );
@@ -42,30 +36,52 @@ function NotFound() {
   );
 }
 
+function AppRoutes() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="auth-loading">
+        <div className="auth-loading-card">
+          <ShieldIcon size={28} />
+          <strong>Loading HR Copilot…</strong>
+          <Skeleton lines={3} />
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) return <LoginPage />;
+
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<ChatPage />} />
+          <Route path="documents" element={<DocumentsPage />} />
+          <Route path="traces" element={<TracesPage />} />
+          <Route
+            path="escalations"
+            element={
+              <RequireRole roles={["hr_admin", "ceo"]}>
+                <EscalationsPage />
+              </RequireRole>
+            }
+          />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
+}
+
 export default function App() {
   return (
-    <DemoProvider>
+    <AuthProvider>
       <ToastProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route index element={<ChatPage />} />
-              <Route path="documents" element={<DocumentsPage />} />
-              <Route path="traces" element={<TracesPage />} />
-              <Route
-                path="escalations"
-                element={
-                  <RequireHr>
-                    <EscalationsPage />
-                  </RequireHr>
-                }
-              />
-              <Route path="settings" element={<SettingsPage />} />
-              <Route path="*" element={<NotFound />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
+        <AppRoutes />
       </ToastProvider>
-    </DemoProvider>
+    </AuthProvider>
   );
 }

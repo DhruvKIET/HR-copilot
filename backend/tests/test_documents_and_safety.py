@@ -75,7 +75,7 @@ def test_upload_ingest_update_and_delete(client):
             "version": "2.0",
             "effective_date": None,
             "region": "GLOBAL",
-            "access_role": "manager",
+            "access_role": "admin",
         },
     )
     assert deactivated.status_code == 200
@@ -83,7 +83,7 @@ def test_upload_ingest_update_and_delete(client):
     assert deactivated.json()["version"] == "2.0"
     assert deactivated.json()["effective_date"] is None
     assert deactivated.json()["region"] == "GLOBAL"
-    assert deactivated.json()["access_role"] == "manager"
+    assert deactivated.json()["access_role"] == "admin"
     employee_docs = client.get("/api/documents", headers=EMPLOYEE).json()
     assert all(doc["id"] != created["id"] for doc in employee_docs)
 

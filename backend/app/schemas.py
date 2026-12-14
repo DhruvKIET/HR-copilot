@@ -5,8 +5,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-Role = Literal["employee", "manager", "hr_admin"]
+Role = Literal["employee", "admin", "hr_admin", "ceo"]
 Region = Literal["IN", "US", "SG", "UK", "DE", "FR", "NL", "CA", "AU", "JP", "AE", "BR", "ZA", "PH", "GLOBAL"]
+NON_GLOBAL_REGION = Literal["IN", "US", "SG", "UK", "DE", "FR", "NL", "CA", "AU", "JP", "AE", "BR", "ZA", "PH"]
 
 
 # --------------------------------------------------------------------------- users
@@ -14,10 +15,79 @@ class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     name: str
+    email: str | None = None
     role: Role
     region: Region
     department: str
     tenure_months: int
+    is_active: bool = True
+    last_login_at: datetime | None = None
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if "@" not in value:
+            raise ValueError("Enter a valid email address.")
+        return value
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=8, max_length=256)
+    region: NON_GLOBAL_REGION
+    department: str = Field(default="General", min_length=2, max_length=80)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if "@" not in value:
+            raise ValueError("Enter a valid email address.")
+        return value
+
+    @field_validator("name", "department")
+    @classmethod
+    def _clean_text(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
+class UserCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=8, max_length=256)
+    role: Role
+    region: Region
+    department: str = Field(default="General", min_length=2, max_length=80)
+    tenure_months: int = Field(default=0, ge=0, le=720)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if "@" not in value:
+            raise ValueError("Enter a valid email address.")
+        return value
+
+
+class UserUpdate(BaseModel):
+    role: Role | None = None
+    region: Region | None = None
+    department: str | None = Field(default=None, min_length=2, max_length=80)
+    is_active: bool | None = None
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+    user: UserOut
 
 
 # ----------------------------------------------------------------------- citations

@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     demo_default_user_id: str = "u-1001"
 
+    # Authentication. The demo identity header is intentionally disabled by
+    # default and exists only for the seeded offline demo/test harness.
+    allow_demo_identity_header: bool = False
+    allow_self_registration: bool = True
+    auth_session_hours: float = 12.0
+
     # Retrieval / agent tuning
     sufficiency_threshold: float = 0.40
     min_coverage_for_answer: float = 0.35

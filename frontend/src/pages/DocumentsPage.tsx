@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "
 import {
   api,
   formatDay,
+  REGIONS,
   roleLabel,
   type DocumentRecord,
   type Region,
@@ -9,12 +10,10 @@ import {
 } from "../api";
 import { DocsIcon, RefreshIcon, SearchIcon, TrashIcon, UploadIcon } from "../components/Icons";
 import { EmptyState, Field, Skeleton } from "../components/ui";
-import { useDemo, useToast } from "../state";
-
-const REGIONS: Region[] = ["IN", "GLOBAL"];
+import { useAuth, useToast } from "../state";
 
 export function DocumentsPage() {
-  const { user, refreshHealth } = useDemo();
+  const { user, refreshHealth } = useAuth();
   const { notify } = useToast();
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,7 +28,7 @@ export function DocumentsPage() {
     if (!user) return;
     setLoading(true);
     try {
-      setDocuments(await api.documents(user.id));
+      setDocuments(await api.documents());
     } catch (error) {
       notify(error instanceof Error ? error.message : "Could not load documents.", "error");
     } finally {
@@ -84,9 +83,8 @@ export function DocumentsPage() {
         )}
       </section>
 
-      {showUpload && isHr && user && (
+      {showUpload && isHr && (
         <UploadPanel
-          employeeId={user.id}
           onDone={async () => {
             setShowUpload(false);
             await load();
@@ -173,7 +171,7 @@ export function DocumentsPage() {
                           title="Re-index embeddings"
                           disabled={busyId === doc.id}
                           onClick={() =>
-                            act(doc.id, () => api.reindexDocument(user!.id, doc.id), `Re-indexed “${doc.title}”.`)
+                            act(doc.id, () => api.reindexDocument(doc.id), `Re-indexed “${doc.title}”.`)
                           }
                         >
                           <RefreshIcon size={16} />
@@ -186,7 +184,7 @@ export function DocumentsPage() {
                             act(
                               doc.id,
                               () =>
-                                api.updateDocument(user!.id, doc.id, {
+                                api.updateDocument(doc.id, {
                                   status: doc.status === "active" ? "inactive" : "active",
                                 }),
                               doc.status === "active" ? `Deactivated “${doc.title}”.` : `Activated “${doc.title}”.`,
@@ -202,7 +200,7 @@ export function DocumentsPage() {
                           disabled={busyId === doc.id}
                           onClick={() => {
                             if (window.confirm(`Delete “${doc.title}” and its chunks? This cannot be undone.`)) {
-                              act(doc.id, () => api.deleteDocument(user!.id, doc.id), `Deleted “${doc.title}”.`);
+                              act(doc.id, () => api.deleteDocument(doc.id), `Deleted “${doc.title}”.`);
                             }
                           }}
                         >
@@ -221,7 +219,7 @@ export function DocumentsPage() {
                     onSave={async (patch) => {
                       const saved = await act(
                         doc.id,
-                        () => api.updateDocument(user!.id, doc.id, patch),
+                        () => api.updateDocument(doc.id, patch),
                         `Updated “${doc.title}”.`,
                       );
                       if (saved) setEditingId(null);
@@ -288,8 +286,9 @@ function DocumentEditForm({
         <Field label="Minimum access role">
           <select value={accessRole} onChange={(event) => setAccessRole(event.target.value as Role)}>
             <option value="employee">Employee</option>
-            <option value="manager">Manager</option>
+            <option value="admin">Admin</option>
             <option value="hr_admin">HR Admin</option>
+            <option value="ceo">CEO</option>
           </select>
         </Field>
         <Field label="Effective date" hint="Leave blank for always effective">
@@ -312,7 +311,7 @@ function DocumentEditForm({
   );
 }
 
-function UploadPanel({ employeeId, onDone }: { employeeId: string; onDone: () => Promise<void> }) {
+function UploadPanel({ onDone }: { onDone: () => Promise<void> }) {
   const { notify } = useToast();
   const [title, setTitle] = useState("");
   const [region, setRegion] = useState<Region>("IN");
@@ -338,7 +337,7 @@ function UploadPanel({ employeeId, onDone }: { employeeId: string; onDone: () =>
 
     setBusy(true);
     try {
-      const doc = await api.uploadDocument(employeeId, form);
+      const doc = await api.uploadDocument(form);
       notify(`Uploaded “${doc.title}” (${doc.chunk_count} chunks).`, "success");
       setTitle("");
       setFile(null);
@@ -379,8 +378,9 @@ function UploadPanel({ employeeId, onDone }: { employeeId: string; onDone: () =>
         <Field label="Minimum access role">
           <select value={accessRole} onChange={(event) => setAccessRole(event.target.value as Role)}>
             <option value="employee">Employee</option>
-            <option value="manager">Manager</option>
+            <option value="admin">Admin</option>
             <option value="hr_admin">HR Admin</option>
+            <option value="ceo">CEO</option>
           </select>
         </Field>
         <Field label="Version">

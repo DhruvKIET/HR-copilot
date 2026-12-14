@@ -11,18 +11,29 @@ os.environ["LLM_PROVIDER"] = "demo"
 os.environ["EMBEDDING_PROVIDER"] = "local"
 os.environ["WEB_SEARCH_PROVIDER"] = "none"
 os.environ["LOG_LEVEL"] = "WARNING"
+os.environ["ALLOW_DEMO_IDENTITY_HEADER"] = "true"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.db import reset_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services.auth import DEMO_PASSWORD  # noqa: E402
 
 EMPLOYEE = {"X-Employee-Id": "u-1001"}
-MANAGER = {"X-Employee-Id": "u-2001"}
+ADMIN = {"X-Employee-Id": "u-2001"}
+MANAGER = ADMIN
 HR = {"X-Employee-Id": "u-3001"}
+CEO = {"X-Employee-Id": "u-4001"}
 US_EMPLOYEE = {"X-Employee-Id": "u-1002"}
 SG_EMPLOYEE = {"X-Employee-Id": "u-1003"}
+
+
+def login(client: TestClient, email: str, password: str = DEMO_PASSWORD) -> dict:
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    token = response.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture()

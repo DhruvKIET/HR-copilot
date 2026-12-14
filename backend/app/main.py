@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .api import chat, documents, escalations, health, settings as settings_api, traces, users
+from .api import auth, chat, documents, escalations, health, settings as settings_api, traces, users
 from .core.config import settings
 from .db import SessionLocal, init_db
 from .services.seed import seed_demo_data
@@ -63,6 +63,7 @@ app.add_middleware(
 
 for router in (
     health.router,
+    auth.router,
     users.router,
     chat.router,
     traces.router,

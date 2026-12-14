@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { api, formatDate, pct, type Trace } from "../api";
-import { useDemo } from "../state";
+import { useAuth } from "../state";
 import { CloseIcon } from "./Icons";
 import { CitationCard } from "./CitationCard";
 import { ScoreMeter, Skeleton, StatusBadge } from "./ui";
 
 export function TraceDrawer({ traceId, onClose }: { traceId: string | null; onClose: () => void }) {
-  const { user } = useDemo();
+  const { user } = useAuth();
   const [trace, setTrace] = useState<Trace | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -18,7 +18,7 @@ export function TraceDrawer({ traceId, onClose }: { traceId: string | null; onCl
     setError(null);
     setTrace(null);
     api
-      .trace(user.id, traceId)
+      .trace(traceId)
       .then((data) => {
         if (!cancelled) setTrace(data);
       })
